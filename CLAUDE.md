@@ -8,6 +8,7 @@ Persönliche Trainings-App: Die **Pebble Time 2 ist das Hauptgerät**, Web/Handy
 - `server/` – Supabase. Logik-Modul in `server/supabase/functions/_shared/logic/`, später Edge Function `api` und SQL-Migrationen.
 - `watch/` – Pebble-Watchapp in C (Plattform `emery`), PebbleKit JS nur als Bote.
 - `web/` – HTML/CSS/JS ohne Build, GitHub Pages. Ist zugleich die Einstellungsseite der Pebble-App (`?pebble=1`, gibt den Geräte-Schlüssel per `pebblejs://close#` zurück).
+  `web/data.js` ist aus dem Logik-Modul erzeugt (`cd server && node scripts/web_data.mjs`) – Übungstexte nur in `exercises.ts` pflegen.
 - `alt/prototype-v2.html` – alter Prototyp, nur noch Textquelle für Übungsanleitungen.
 
 ## Logik-Modul (`server/supabase/functions/_shared/logic/`)

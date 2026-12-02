@@ -3,12 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f7a3a">
   <title>Training</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<header id="top" hidden>
+  <nav>
+    <a href="#heute">Heute</a>
+    <a href="#verlauf">Verlauf</a>
+    <a href="#uebungen">Übungen</a>
+    <a href="#einstellungen">Einstellungen</a>
+  </nav>
+</header>
 <main>
-  <h1>Training</h1>
+  <h1 id="title">Training</h1>
 
   <!-- Anmelden -->
   <section id="login" class="card" hidden>
@@ -23,19 +32,17 @@
     </form>
   </section>
 
-  <!-- Angemeldet -->
-  <section id="home" hidden>
-    <div class="card">
-      <p>Angemeldet als <b id="who"></b></p>
-      <div id="pebble" hidden>
-        <p>Verbindet die Uhr mit deinem Konto. Die Uhr bekommt einen eigenen Schlüssel, dein Passwort bleibt hier.</p>
-        <button id="connect">Uhr verbinden</button>
-      </div>
-      <p id="not-pebble" class="muted" hidden>Die Uhr verbindest du in der Pebble-App: bei „Training“ auf Einstellungen tippen.</p>
-      <div id="home-msg" class="msg"></div>
-      <button id="logout" class="secondary">Abmelden</button>
-    </div>
+  <!-- Uhr verbinden (Aufruf aus der Pebble-App) -->
+  <section id="pebble" class="card" hidden>
+    <p>Angemeldet als <b id="who"></b></p>
+    <p>Verbindet die Uhr mit deinem Konto. Die Uhr bekommt einen eigenen Schlüssel, dein Passwort bleibt hier.</p>
+    <button id="connect">Uhr verbinden</button>
+    <div id="pebble-msg" class="msg"></div>
+    <button id="pebble-logout" class="secondary">Anderes Konto</button>
   </section>
+
+  <section id="view" hidden></section>
+  <p id="foot" class="muted small" hidden><span id="foot-who"></span> · <a href="#" id="logout">Abmelden</a></p>
 </main>
 <script type="module" src="app.js"></script>
 </body>

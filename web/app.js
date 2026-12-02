@@ -1,38 +1,52 @@
-import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
-import { API, SUPABASE_KEY, SUPABASE_URL } from "./config.js";
+// Web-App: Anmelden, Navigation (#heute, #verlauf, #uebungen, #einstellungen) und Uhr verbinden.
+import { api, db, msg } from "./lib.js";
+import { einstellungen } from "./views/einstellungen.js";
+import { heute } from "./views/heute.js";
+import { uebungen } from "./views/uebungen.js";
+import { verlauf } from "./views/verlauf.js";
 
-const db = createClient(SUPABASE_URL, SUPABASE_KEY);
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 // Aufruf aus der Pebble-App (Einstellungen): ?pebble=1, im Emulator zusätzlich return_to
 const fromPebble = params.has("pebble") || params.has("return_to");
 
-function msg(el, text, err = false) {
-  el.textContent = text;
-  el.classList.toggle("err", err);
-}
+const VIEWS = {
+  heute: ["Heute", heute],
+  verlauf: ["Verlauf", verlauf],
+  uebungen: ["Übungen", uebungen],
+  einstellungen: ["Einstellungen", einstellungen],
+};
 
-async function api(path, body) {
-  const { data } = await db.auth.getSession();
-  const r = await fetch(API + path, {
-    method: body ? "POST" : "GET",
-    headers: { Authorization: `Bearer ${data.session?.access_token}`, "Content-Type": "application/json" },
-    body: body && JSON.stringify(body),
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || `Fehler ${r.status}`);
-  return j;
+let user = null;
+
+async function route() {
+  if (!user || fromPebble) return;
+  const name = location.hash.slice(1) in VIEWS ? location.hash.slice(1) : "heute";
+  const [title, render] = VIEWS[name];
+  $("title").textContent = title;
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.hash === `#${name}`));
+  const view = $("view");
+  view.replaceChildren();
+  try {
+    await render(view);
+  } catch (e) {
+    view.replaceChildren();
+    view.append(Object.assign(document.createElement("p"), { className: "msg err", textContent: e.message }));
+  }
 }
 
 async function show() {
   const { data } = await db.auth.getSession();
-  const user = data.session?.user;
+  const changed = (data.session?.user?.id ?? null) !== (user?.id ?? null);
+  user = data.session?.user ?? null;
   $("login").hidden = !!user;
-  $("home").hidden = !user;
+  $("pebble").hidden = !(user && fromPebble);
+  $("top").hidden = $("view").hidden = $("foot").hidden = !user || fromPebble;
+  if (!user) $("title").textContent = "Training";
   if (user) {
-    $("who").textContent = user.email;
-    $("pebble").hidden = !fromPebble;
-    $("not-pebble").hidden = fromPebble;
+    $("who").textContent = $("foot-who").textContent = user.email;
+    if (fromPebble) $("title").textContent = "Uhr verbinden";
+    else if (changed) route();
   }
 }
 
@@ -40,14 +54,14 @@ $("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   msg($("login-msg"), "Melde an …");
   const { error } = await db.auth.signInWithPassword({ email: $("email").value, password: $("password").value });
-  if (error) return msg($("login-msg"), error.message === "Invalid login credentials" ? "E-Mail oder Passwort falsch" : error.message, true);
+  if (error) {
+    return msg($("login-msg"), error.message === "Invalid login credentials" ? "E-Mail oder Passwort falsch" : error.message, true);
+  }
   msg($("login-msg"), "");
-  show();
 });
 
 $("signup").addEventListener("click", async () => {
-  const form = $("login-form");
-  if (!form.reportValidity()) return;
+  if (!$("login-form").reportValidity()) return;
   msg($("login-msg"), "Lege Konto an …");
   const { data, error } = await db.auth.signUp({
     email: $("email").value,
@@ -55,27 +69,29 @@ $("signup").addEventListener("click", async () => {
     options: { emailRedirectTo: location.origin + location.pathname },
   });
   if (error) return msg($("login-msg"), error.message, true);
-  if (data.session) return show();
-  msg($("login-msg"), "Fast fertig: Bitte den Link in der Bestätigungs-Mail öffnen, dann hier anmelden.");
+  if (!data.session) msg($("login-msg"), "Fast fertig: Bitte den Link in der Bestätigungs-Mail öffnen, dann hier anmelden.");
 });
 
 $("connect").addEventListener("click", async () => {
   $("connect").disabled = true;
-  msg($("home-msg"), "Erzeuge Schlüssel …");
+  msg($("pebble-msg"), "Erzeuge Schlüssel …");
   try {
-    const { token } = await api("token", { kind: "watch", name: "Pebble" });
+    const { token } = await api("token", { method: "POST", body: { kind: "watch", name: "Pebble" } });
     const back = params.get("return_to") ?? "pebblejs://close#";
     location.href = back + encodeURIComponent(JSON.stringify({ token }));
   } catch (e) {
-    msg($("home-msg"), e.message, true);
+    msg($("pebble-msg"), e.message, true);
     $("connect").disabled = false;
   }
 });
 
-$("logout").addEventListener("click", async () => {
+const logout = async (e) => {
+  e?.preventDefault();
   await db.auth.signOut();
-  show();
-});
+};
+$("logout").addEventListener("click", logout);
+$("pebble-logout").addEventListener("click", logout);
 
-db.auth.onAuthStateChange(() => show());
+window.addEventListener("hashchange", route);
+db.auth.onAuthStateChange(() => setTimeout(show));
 show();
