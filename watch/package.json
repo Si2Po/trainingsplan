@@ -2,7 +2,9 @@
   "name": "trainingsplan-watch",
   "author": "si2po",
   "version": "0.1.0",
-  "keywords": ["pebble-app"],
+  "keywords": [
+    "pebble-app"
+  ],
   "private": true,
   "dependencies": {},
   "pebble": {
@@ -10,10 +12,31 @@
     "uuid": "d725886f-3475-4b7f-b9dd-b4350eb54351",
     "sdkVersion": "3",
     "enableMultiJS": true,
-    "targetPlatforms": ["emery"],
-    "watchapp": { "watchface": false },
-    "capabilities": ["health"],
-    "messageKeys": [],
-    "resources": { "media": [] }
+    "targetPlatforms": [
+      "emery"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "capabilities": [
+      "health",
+      "configurable"
+    ],
+    "messageKeys": [
+      "READY",
+      "SYNC",
+      "EVENTS",
+      "HAVE_PID",
+      "HAVE_WEEK",
+      "WANT",
+      "ACK",
+      "PLAN",
+      "UPS",
+      "NOTE",
+      "ERR"
+    ],
+    "resources": {
+      "media": []
+    }
   }
 }

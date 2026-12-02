@@ -6,6 +6,8 @@ Run g_run;
 static Event s_ev[MAX_EVENTS];
 static uint16_t s_nev;
 static uint16_t s_next_seq = 1;
+static uint16_t s_acked; // höchste seq, die der Server bestätigt hat
+void (*g_on_event)(uint8_t type);
 static uint8_t s_plan_raw[PLAN_MAX];
 static uint16_t s_plan_len;
 
@@ -18,13 +20,14 @@ static uint16_t s_plan_len;
 #define KEY_EV 30    // 30 … 35, je EV_PER_KEY Ereignisse
 #define CHUNK 256
 #define EV_PER_KEY (CHUNK / sizeof(Event))
-#define STORE_VERSION 1
+#define STORE_VERSION 2
 
 typedef struct __attribute__((packed)) {
-  uint16_t nev, next_seq;
+  uint16_t nev, next_seq; // next_seq an Stelle 2 in allen Versionen (bleibt beim Löschen erhalten)
   uint32_t hr_sum;
   uint16_t hr_n;
   uint8_t hr_max;
+  uint16_t acked;
 } State;
 
 /* ---------- Plan lesen ---------- */
@@ -181,17 +184,48 @@ static void ev_save_all(void) {
   for (int k = 0; k * EV_PER_KEY < MAX_EVENTS; k++) ev_save_chunk(k);
 }
 
-/* Platz schaffen: Ohne Verbindung (Schritt 3) werden Ereignisse abgeschlossener
- * Einheiten verworfen, wenn die Liste voll ist. Ab Schritt 5 werden sie vorher hochgeladen. */
+/* Index des START der laufenden Einheit, sonst -1 */
+static int ev_run_start(void) {
+  int start = -1;
+  for (int i = 0; i < s_nev; i++) {
+    if (s_ev[i].type == EV_START) start = i;
+    else if (s_ev[i].type == EV_FINISH) start = -1;
+  }
+  return start;
+}
+
+static void ev_drop(int cut) {
+  if (cut <= 0) return;
+  memmove(s_ev, &s_ev[cut], (s_nev - cut) * sizeof(Event));
+  s_nev -= cut;
+  ev_save_all();
+}
+
+/* Platz schaffen. Normal räumt ev_ack auf. Ist die Liste trotzdem voll (lange ohne Verbindung),
+ * werden zuerst bestätigte, dann die ältesten abgeschlossenen Einheiten verworfen. */
 static void ev_make_room(void) {
   if (s_nev < MAX_EVENTS) return;
   int last_start = -1;
   for (int i = 0; i < s_nev; i++) if (s_ev[i].type == EV_START) last_start = i;
   if (last_start <= 0) return; // nur die laufende Einheit: nichts verwerfen
-  int cut = last_start;
-  memmove(s_ev, &s_ev[cut], (s_nev - cut) * sizeof(Event));
-  s_nev -= cut;
-  ev_save_all();
+  ev_drop(last_start);
+}
+
+uint16_t ev_unsent(uint16_t *first) {
+  uint16_t i = 0;
+  while (i < s_nev && s_ev[i].seq <= s_acked) i++;
+  *first = i;
+  return s_nev - i;
+}
+
+void ev_ack(uint16_t seq) {
+  if (seq > s_acked) s_acked = seq;
+  // Bestätigte Ereignisse löschen, außer denen der laufenden Einheit (die braucht run_replay)
+  int keep = ev_run_start();
+  int cut = 0;
+  while (cut < s_nev && s_ev[cut].seq <= s_acked && (keep < 0 || cut < keep)) cut++;
+  ev_drop(cut);
+  store_save_state();
 }
 
 bool ev_add(uint8_t type, uint8_t item, uint8_t set, int16_t val) {
@@ -207,6 +241,7 @@ bool ev_add(uint8_t type, uint8_t item, uint8_t set, int16_t val) {
   e->t = (uint32_t)time(NULL);
   ev_save_chunk((s_nev - 1) / EV_PER_KEY);
   store_save_state();
+  if (g_on_event) g_on_event(type);
   return true;
 }
 
@@ -241,11 +276,7 @@ static void run_cursor(void) {
 
 void run_replay(void) {
   run_reset();
-  int start = -1;
-  for (int i = 0; i < s_nev; i++) {
-    if (s_ev[i].type == EV_START) start = i;
-    else if (s_ev[i].type == EV_FINISH) start = -1;
-  }
+  int start = ev_run_start();
   if (start < 0 || !g_plan.ok) {
     g_run.hr_sum = g_run.hr_n = g_run.hr_max = 0;
     return;
@@ -270,7 +301,7 @@ void run_replay(void) {
 
 void run_start(uint8_t mode) {
   g_run.hr_sum = g_run.hr_n = g_run.hr_max = 0;
-  ev_add(EV_START, mode, g_plan.type, 0);
+  ev_add(EV_START, mode, g_plan.type, (int16_t)(g_plan.pid & 0x7fff));
   run_replay();
 }
 
@@ -290,7 +321,7 @@ void run_finish(uint8_t rpe) {
 /* ---------- Speicher ---------- */
 
 void store_save_state(void) {
-  State st = { s_nev, s_next_seq, g_run.hr_sum, g_run.hr_n, g_run.hr_max };
+  State st = { s_nev, s_next_seq, g_run.hr_sum, g_run.hr_n, g_run.hr_max, s_acked };
   persist_write_data(KEY_STATE, &st, sizeof(st));
 }
 
@@ -312,15 +343,19 @@ bool plan_set(const uint8_t *b, uint16_t len) {
 }
 
 void store_load(void) {
+  State st = { 0, 1, 0, 0, 0, 0 };
+  if (persist_exists(KEY_STATE)) persist_read_data(KEY_STATE, &st, sizeof(st));
   if (persist_read_int(KEY_VERSION) != STORE_VERSION) {
-    // Neuer oder alter Speicher: alles verwerfen
+    // Neuer oder alter Speicher: alles verwerfen, nur die laufende Nummer behalten
+    // (der Server erkennt doppelte Ereignisse an der Nummer)
+    uint16_t seq = st.next_seq;
     for (int k = 0; k < 64; k++) persist_delete(k);
     persist_write_int(KEY_VERSION, STORE_VERSION);
+    st = (State){ 0, seq, 0, 0, 0, seq ? seq - 1 : 0 };
   }
-  State st = { 0, 1, 0, 0, 0 };
-  if (persist_exists(KEY_STATE)) persist_read_data(KEY_STATE, &st, sizeof(st));
   s_nev = st.nev > MAX_EVENTS ? 0 : st.nev;
   s_next_seq = st.next_seq ? st.next_seq : 1;
+  s_acked = st.acked;
   for (int k = 0; k * (int)EV_PER_KEY < s_nev; k++) {
     int n = s_nev - k * EV_PER_KEY;
     if (n > (int)EV_PER_KEY) n = EV_PER_KEY;

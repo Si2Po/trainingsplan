@@ -316,8 +316,8 @@ export function weekStatus(history: SessionRecord[], today: string, goal: number
 }
 
 /** Alles für den Bildschirm „Heute“ und die Vorab-Einheit. */
-export function today(settings: Settings, history: SessionRecord[], day: string) {
-  const type = nextType(history);
+export function today(settings: Settings, history: SessionRecord[], day: string, want?: HomeType | null) {
+  const type = want ?? nextType(history);
   const boulder = boulderRecent(history, day);
   const preload = buildPreload(type, settings, { boulder });
   const durations = Object.fromEntries(MODES.map((m) => [m, preload.modes[m].estMin])) as Record<

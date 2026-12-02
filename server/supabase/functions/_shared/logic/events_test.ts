@@ -1,6 +1,6 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert";
 import { buildPreload, evaluate, type SessionItem, withDefaults } from "./logic.ts";
-import { EV, itemsForMode, mergeEvents, resultsFromEvents, type WatchEvent } from "./events.ts";
+import { decodeEvents, EV, itemsForMode, mergeEvents, resultsFromEvents, splitLog, type WatchEvent } from "./events.ts";
 import { encodeLoad } from "./watchformat.ts";
 
 const p = buildPreload("A", withDefaults());
@@ -61,4 +61,32 @@ Deno.test("Kurz: Ergebnisse passen zu evaluate (2 Sätze reichen für „geschaf
   const out = evaluate(items, results, withDefaults());
   assertEquals(out.settings.loads.b_goblet, 10);
   assert(out.updates[0].text);
+});
+
+Deno.test("Bytes der Uhr lesen (12 Bytes je Ereignis, little endian)", () => {
+  // seq 258, START, Stufe 2, Typ 1, pad, pid 12345, t 1765000000
+  const b = [2, 1, 1, 2, 1, 0, 0x39, 0x30, 0x80, 0x3b, 0x34, 0x69];
+  assertEquals(decodeEvents([...b, ...b.slice(0, 5)]), [{ seq: 258, type: 1, item: 2, set: 1, val: 12345, t: 0x69343b80 }]);
+  const neg = [1, 0, 5, 3, 0, 0, 0xfe, 0xff, 0, 0, 0, 0]; // LOAD -2 (Band Rot)
+  assertEquals(decodeEvents(neg)[0].val, -2);
+});
+
+Deno.test("Ereignis-Liste zerlegen: Reste, fertige Einheit, Bouldern, laufende Einheit", () => {
+  const log = [
+    ev(EV.SET, 0, 0, 5), // Rest einer alten Einheit
+    ev(EV.START, 2, 0, 777),
+    ev(EV.SET, 3, 0, 10),
+    ev(EV.HR, 0, 150, 120),
+    ev(EV.FINISH, 0, 0, 4),
+    ev(EV.BOULDER, 1, 3, 90),
+    ev(EV.START, 0, 1, 778),
+    ev(EV.SET, 1, 0, 8),
+  ];
+  const { sessions, boulders } = splitLog(log);
+  assertEquals(sessions.length, 2);
+  const [a, b] = sessions;
+  assertEquals([a.pid, a.mode, a.rpe, a.hr, a.events.length], [777, "lang", 4, { avg: 120, max: 150 }, 4]);
+  assertEquals(a.finishedAt! - a.startedAt, 3);
+  assertEquals([b.pid, b.mode, b.finishedAt, b.events.length], [778, "kurz", undefined, 2]);
+  assertEquals(boulders, [{ t: log[5].t, daysBack: 1, minutes: 90, rpe: 3 }]);
 });

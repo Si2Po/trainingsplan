@@ -7,7 +7,7 @@ Persönliche Trainings-App: Die **Pebble Time 2 ist das Hauptgerät**, Web/Handy
 ## Ordner
 - `server/` – Supabase. Logik-Modul in `server/supabase/functions/_shared/logic/`, später Edge Function `api` und SQL-Migrationen.
 - `watch/` – Pebble-Watchapp in C (Plattform `emery`), PebbleKit JS nur als Bote.
-- `web/` – HTML/CSS/JS ohne Build, GitHub Pages.
+- `web/` – HTML/CSS/JS ohne Build, GitHub Pages. Ist zugleich die Einstellungsseite der Pebble-App (`?pebble=1`, gibt den Geräte-Schlüssel per `pebblejs://close#` zurück).
 - `alt/prototype-v2.html` – alter Prototyp, nur noch Textquelle für Übungsanleitungen.
 
 ## Logik-Modul (`server/supabase/functions/_shared/logic/`)
@@ -19,14 +19,16 @@ Persönliche Trainings-App: Die **Pebble Time 2 ist das Hauptgerät**, Web/Handy
 ## Server (`server/supabase/`)
 - Supabase-Projekt `ooobavjqffkmwpnwfhcc` (Frankfurt), Zugriff für Claude über den MCP-Server `supabase-training` (`.mcp.json`, nur dieses Projekt).
 - `migrations/` SQL (Tabellen + RLS), `functions/api/index.ts` Edge Function (dünn: Anmeldung, DB, JSON), Logik nur in `functions/_shared/logic/`.
-- `logic/events.ts`: Ereignisse der Uhr → Ergebnisse (`resultsFromEvents`), Items je Stufe (`itemsForMode`).
+- `logic/events.ts`: Ereignisse der Uhr → Ergebnisse (`resultsFromEvents`), Items je Stufe (`itemsForMode`), Bytes lesen (`decodeEvents`), Liste in Einheiten/Bouldern zerlegen (`splitLog`).
+- Die Uhr spricht nur `POST sync` (Ereignis-Bytes rein; ACK, Vorab-Einheit, Änderungen raus). START-Ereignis trägt die pid (darum pid ≤ 32767).
 - `api` läuft mit `verify_jwt = false` und prüft selbst: Web per Login-JWT, Uhr/Kurzbefehl per `X-Device-Token` (in der DB nur SHA-256).
 - Vorab-Einheiten liegen in `active_session.session.preloads` (nach `pid`), damit `finish` auch mit einer älteren Vorab-Einheit der Uhr klappt. Vergleich mit `stable()` (jsonb ordnet Schlüssel um).
 - Neue Tabellen brauchen **ausdrückliche `grant`s** (dieses Projekt vergibt keine Standardrechte) – siehe `..._grants.sql`.
 - Hochladen ohne Supabase-CLI: `cd server && node scripts/bundle_api.mjs` baut `dist/api/index.ts` (eine Datei), die per MCP `deploy_edge_function` (Name `api`, `verify_jwt: false`) hochgeladen wird.
 
 ## Uhr (`watch/`)
-- `src/c/main.c` Bildschirme/Knöpfe, `src/c/data.c` Format lesen, Ereignisse, Speicher, Wiederaufnahme. Details in `watch/README.md`.
+- `src/c/main.c` Bildschirme/Knöpfe, `src/c/data.c` Format lesen, Ereignisse, Speicher, Wiederaufnahme, `src/c/comm.c` Sync. Details in `watch/README.md`.
+- Ereignis-Layout (12 Bytes, `Event` in `data.h`) und `decodeEvents` in `events.ts` **immer gemeinsam ändern**.
 - Byte-Format der Vorab-Einheit: `logic/watchformat.ts` (Encoder, mit Tests) und `plan_parse` in `data.c` **immer gemeinsam ändern** (Version hochzählen).
 - `watch/src/c/testdata.h` ist erzeugt: `cd server && deno run scripts/watch_testdata.ts > ../watch/src/c/testdata.h`.
 - Test: `pebble build && pebble install --emulator emery`, Knöpfe mit `pebble emu-button --emulator emery click select`, Bild mit `pebble screenshot --emulator emery --no-open x.png`.

@@ -31,8 +31,8 @@ enum { MODE_KURZ = 0, MODE_NORMAL, MODE_LANG, MODE_COUNT };
 enum { IF_PROGRESS = 1, IF_OPTIONAL = 2, IF_ASK_RIR = 4 };
 enum { RIR_0 = 0, RIR_12 = 1, RIR_3 = 2 };
 
-/* Ereignis-Arten (Upload zum Server in Schritt 5).
- *   START   item = Stufe, set = Typ (0 A, 1 B)
+/* Ereignis-Arten (gehen per Sync an den Server, der sie mit splitLog auswertet).
+ *   START   item = Stufe, set = Typ (0 A, 1 B), val = pid der Vorab-Einheit
  *   SET     Satz fertig, val = Wdh / Sekunden / Minuten
  *   SKIP    Satz ausgelassen
  *   RIR     val = 0 („0“), 1 („1–2“), 2 („3+“)
@@ -131,6 +131,9 @@ int item_last_set_in_seq(int item); // letzter Satz des Items im Ablauf der Stuf
 bool ev_add(uint8_t type, uint8_t item, uint8_t set, int16_t val);
 uint16_t ev_count(void);
 const Event *ev_get(uint16_t i);
+uint16_t ev_unsent(uint16_t *first); // Anzahl noch nicht bestätigter Ereignisse ab Index *first
+void ev_ack(uint16_t seq);           // Server hat alles bis seq; alte Ereignisse aufräumen
+extern void (*g_on_event)(uint8_t type); // wird nach jedem neuen Ereignis aufgerufen (Sync planen)
 
 /* Einheit */
 void run_start(uint8_t mode);

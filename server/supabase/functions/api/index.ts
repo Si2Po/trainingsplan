@@ -10,6 +10,7 @@
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import {
   evaluate,
+  type HomeType,
   kcal,
   type Mode,
   MODES,
@@ -20,7 +21,15 @@ import {
   today,
   withDefaults,
 } from "../_shared/logic/logic.ts";
-import { itemsForMode, mergeEvents, resultsFromEvents, type WatchEvent } from "../_shared/logic/events.ts";
+import {
+  decodeEvents,
+  itemsForMode,
+  type LogSession,
+  mergeEvents,
+  resultsFromEvents,
+  splitLog,
+  type WatchEvent,
+} from "../_shared/logic/events.ts";
 import { encodePreload } from "../_shared/logic/watchformat.ts";
 
 type Client = "web" | "watch" | "shortcut";
@@ -128,7 +137,9 @@ async function loadHistory(userId: string): Promise<SessionRecord[]> {
 interface Active {
   current: number;
   preloads: Record<string, Preload>;
+  order?: number[]; // pids der Vorab-Einheiten, älteste zuerst (Objekt-Schlüssel haben keine feste Reihenfolge)
   started?: { pid: number; mode: Mode; started_at: number };
+  want?: HomeType; // A/B getauscht, gilt bis eine Einheit abgeschlossen ist
 }
 
 async function loadActive(userId: string): Promise<{ s: Active | null; events: WatchEvent[] }> {
@@ -140,31 +151,40 @@ async function saveActive(userId: string, s: Active, events: WatchEvent[]) {
   check(await db.from("active_session").upsert({ user_id: userId, session: s, events }));
 }
 
-const KEEP_PRELOADS = 4;
+const KEEP_PRELOADS = 8;
+const PID_MAX = 32767; // die Uhr trägt die pid im START-Ereignis (int16)
+const RUN_MAX_SEC = 12 * 3600; // angefangene Einheit blockiert den Vorschlag höchstens 12 h
+
+function newPid(used: Record<string, unknown>): number {
+  for (;;) {
+    const p = 1 + (crypto.getRandomValues(new Uint16Array(1))[0] % PID_MAX);
+    if (!(String(p) in used)) return p;
+  }
+}
 
 /** Vorschlag + Vorab-Einheit. Während einer laufenden Einheit bleibt deren Vorab-Einheit. */
 async function buildToday(userId: string) {
   const settings = await loadSettings(userId);
   const history = await loadHistory(userId);
-  const t = today(settings, history, berlinDay());
   const { s, events } = await loadActive(userId);
+  const t = today(settings, history, berlinDay(), s?.want);
 
   let pid: number;
   let preload: Preload;
-  // Eine gestartete Einheit gilt höchstens 12 h (abgebrochene Einheiten blockieren sonst den Vorschlag)
-  const running = s?.started && Date.now() / 1000 - s.started.started_at < 12 * 3600;
-  if (running && s!.started && s!.preloads[String(s!.started.pid)]) {
-    pid = s!.started.pid;
+  const running = !!s?.started && Date.now() / 1000 - s.started.started_at < RUN_MAX_SEC &&
+    !!s.preloads[String(s.started.pid)];
+  if (running) {
+    pid = s!.started!.pid;
     preload = s!.preloads[String(pid)];
   } else {
     preload = t.preload;
     const same = !!s && stable(s.preloads[String(s.current)]) === stable(preload);
-    pid = same ? s!.current : crypto.getRandomValues(new Uint32Array(1))[0];
+    pid = same ? s!.current : newPid(s?.preloads ?? {});
     if (!same) {
       const preloads = { ...(s?.preloads ?? {}), [String(pid)]: preload };
-      const keys = Object.keys(preloads);
-      for (const k of keys.slice(0, Math.max(0, keys.length - KEEP_PRELOADS))) delete preloads[k];
-      await saveActive(userId, { current: pid, preloads, started: running ? s?.started : undefined }, events);
+      const order = [...(s?.order ?? Object.keys(s?.preloads ?? {}).map(Number)), pid];
+      while (order.length > KEEP_PRELOADS) delete preloads[String(order.shift())];
+      await saveActive(userId, { current: pid, preloads, order, want: s?.want }, events);
     }
   }
   const bytes = encodePreload(preload, {
@@ -181,77 +201,108 @@ async function buildToday(userId: string) {
     durations: Object.fromEntries(MODES.map((m) => [m, preload.modes[m].estMin])),
     pid,
     preload,
-    watch: btoa(String.fromCharCode(...bytes)),
+    bytes,
   };
 }
 
 // ---------- Endpunkte ----------
 
-async function start(w: Who, body: { pid: number; mode: Mode; started_at: number }) {
-  const { s, events } = await loadActive(w.userId);
-  if (!s?.preloads[String(body.pid)]) throw new HttpError(409, "Unbekannte Einheit, bitte Sync");
-  if (!MODES.includes(body.mode)) throw new HttpError(400, "Stufe fehlt");
-  await saveActive(w.userId, { ...s, started: { pid: body.pid, mode: body.mode, started_at: body.started_at } }, events);
-  return { ok: true };
-}
-
-async function addEvents(w: Who, body: { events: WatchEvent[] }) {
-  const { s, events } = await loadActive(w.userId);
-  if (!s) throw new HttpError(409, "Keine laufende Einheit");
-  const merged = mergeEvents(events, body.events ?? []);
-  await saveActive(w.userId, s, merged);
-  return { ok: true, count: merged.length };
-}
-
-interface FinishBody {
-  pid: number;
-  mode: Mode;
-  started_at: number;
-  finished_at: number;
-  rpe?: number;
-  hr?: { avg: number; max: number } | null;
-  events?: WatchEvent[];
-}
-
-async function finish(w: Who, body: FinishBody) {
-  const clientId = `w:${body.pid}:${body.started_at}`;
+/** Eine von der Uhr abgeschlossene Einheit auswerten und speichern. null = Vorab-Einheit unbekannt. */
+async function finishSession(userId: string, s: Active | null, seg: LogSession): Promise<string[] | null> {
+  const clientId = `w:${seg.pid}:${seg.startedAt}`;
   const prev = check(
-    await db.from("sessions").select("ups").eq("user_id", w.userId).eq("client_id", clientId).maybeSingle(),
+    await db.from("sessions").select("ups").eq("user_id", userId).eq("client_id", clientId).maybeSingle(),
   );
-  if (prev) return { ups: prev.ups, today: await buildToday(w.userId) }; // schon gespeichert
+  if (prev) return prev.ups as string[]; // schon gespeichert
 
-  const { s, events } = await loadActive(w.userId);
-  const preload = s?.preloads[String(body.pid)];
-  if (!preload) throw new HttpError(409, "Unbekannte Einheit");
-  const all = mergeEvents(events, body.events ?? []);
-  const { results, cardioMin } = resultsFromEvents(preload, body.mode, all);
-  const items = itemsForMode(preload, body.mode).filter((i): i is SessionItem => !!i);
+  const preload = s?.preloads[String(seg.pid)];
+  if (!preload) return null;
+  const { results, cardioMin } = resultsFromEvents(preload, seg.mode, seg.events);
+  const items = itemsForMode(preload, seg.mode).filter((i): i is SessionItem => !!i);
 
-  const settings = await loadSettings(w.userId);
+  const settings = await loadSettings(userId);
   const out = evaluate(items, results, settings);
-  const minutes = Math.max(0, Math.round((body.finished_at - body.started_at) / 60));
-  const startedAt = new Date(body.started_at * 1000);
+  const finishedAt = seg.finishedAt!;
+  const minutes = Math.max(0, Math.round((finishedAt - seg.startedAt) / 60));
+  const startedAt = new Date(seg.startedAt * 1000);
 
   const row = {
-    user_id: w.userId,
+    user_id: userId,
     type: preload.type,
     day: berlinDay(startedAt),
     started_at: startedAt.toISOString(),
-    finished_at: new Date(body.finished_at * 1000).toISOString(),
-    mode: body.mode,
-    rpe: body.rpe ?? null,
+    finished_at: new Date(finishedAt * 1000).toISOString(),
+    mode: seg.mode,
+    rpe: seg.rpe ?? null,
     items: results.map((r) => ({ ...r, ...out.updates.find((u) => u.key === r.key) })),
-    hr: body.hr ?? null,
-    kcal: kcal(settings.body.weightKg, body.rpe, minutes - cardioMin),
+    hr: seg.hr ?? null,
+    kcal: kcal(settings.body.weightKg, seg.rpe, minutes - cardioMin),
     minutes,
-    ups: out.updates.filter((u) => u.text).map((u) => u.text),
+    ups: out.updates.filter((u) => u.text).map((u) => u.text!),
     client_id: clientId,
   };
   check(await db.from("sessions").insert(row));
-  await saveSettings(w.userId, out.settings);
-  // Einheit abgeschlossen: Ereignisse leeren, Vorab-Einheiten bleiben bis zum nächsten today()
-  await saveActive(w.userId, { current: s!.current, preloads: s!.preloads }, []);
-  return { ups: row.ups, today: await buildToday(w.userId) };
+  await saveSettings(userId, out.settings);
+  return row.ups;
+}
+
+interface SyncBody {
+  events?: number[]; // Ereignis-Bytes der Uhr (noch nicht bestätigt)
+  have?: { pid: number; week: number }; // Vorab-Einheit, die die Uhr schon hat
+  want?: HomeType | 0 | 1 | null; // A/B tauschen (Uhr schickt 0/1)
+}
+
+/** Uhr: Ereignisse abliefern, Einheiten abschließen, Bouldern eintragen, nächste Vorab-Einheit holen.
+ *  Idempotent: dieselben Ereignisse noch einmal schicken ändert nichts. */
+async function sync(w: Who, body: SyncBody) {
+  const incoming = decodeEvents(Array.isArray(body.events) ? body.events : []);
+  const ack = incoming.reduce((m, e) => Math.max(m, e.seq), 0);
+  const { s, events: stored } = await loadActive(w.userId);
+  const log = splitLog(mergeEvents(stored, incoming));
+
+  for (const b of log.boulders) {
+    const day = berlinDay(new Date((b.t - b.daysBack * 86400) * 1000));
+    const rpe = b.rpe >= 1 && b.rpe <= 5 ? b.rpe : undefined;
+    await logBoulder(w, { day, minutes: b.minutes, rpe, client_id: `wb:${b.t}` });
+  }
+
+  let ups: string[] | null = null;
+  let want = s?.want;
+  const notes: string[] = [];
+  for (const seg of log.sessions) {
+    if (seg.finishedAt == null) continue;
+    const r = await finishSession(w.userId, s, seg);
+    if (r) {
+      ups = r;
+      want = undefined;
+    } else notes.push("Eine Einheit war dem Server unbekannt");
+  }
+
+  // Laufende Einheit merken (nur ihre Ereignisse bleiben auf dem Server liegen)
+  const last = log.sessions.at(-1);
+  const run = last && last.finishedAt == null && s?.preloads[String(last.pid)] ? last : undefined;
+  if (body.want === "A" || body.want === 0) want = "A";
+  if (body.want === "B" || body.want === 1) want = "B";
+  if (s) {
+    const started = run ? { pid: run.pid, mode: run.mode, started_at: run.startedAt } : undefined;
+    await saveActive(w.userId, { ...s, started, want }, run?.events ?? []);
+  }
+
+  const t = await buildToday(w.userId);
+  const same = body.have?.pid === t.pid && body.have?.week === t.week.done;
+  return {
+    ack,
+    pid: t.pid,
+    type: t.type,
+    plan: same ? undefined : Array.from(t.bytes),
+    ups: ups == null ? undefined : ups.length ? ups.join("\n") : "Keine Änderungen",
+    note: notes.length ? notes.join("\n") : undefined,
+  };
+}
+
+async function todayJson(userId: string) {
+  const { bytes, ...t } = await buildToday(userId);
+  return { ...t, watch: btoa(String.fromCharCode(...bytes)) };
 }
 
 async function logBoulder(w: Who, body: { day: string; minutes?: number; rpe?: number; client_id?: string }) {
@@ -364,10 +415,8 @@ Deno.serve(async (req) => {
     const body = req.method === "GET" ? {} : await req.json().catch(() => ({}));
 
     switch (route) {
-      case "GET today": allow(w, "watch", "web"); return json(await buildToday(w.userId));
-      case "POST start": allow(w, "watch"); return json(await start(w, body));
-      case "POST events": allow(w, "watch"); return json(await addEvents(w, body));
-      case "POST finish": allow(w, "watch"); return json(await finish(w, body));
+      case "GET today": allow(w, "watch", "web"); return json(await todayJson(w.userId));
+      case "POST sync": allow(w, "watch"); return json(await sync(w, body));
       case "POST log": allow(w, "watch", "web"); return json(await logBoulder(w, body));
       case "GET health/pending": allow(w, "shortcut"); return json(await healthPending(w));
       case "POST health/done": allow(w, "shortcut"); return json(await healthDone(w, body));

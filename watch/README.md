@@ -4,8 +4,22 @@ Das Training läuft komplett auf der Uhr (SPEC.md Abschnitt 3).
 
 - `src/c/main.c` – Bildschirme und Knöpfe (ein Hauptfenster, Menüs als eigene Fenster)
 - `src/c/data.c` – Vorab-Einheit lesen, Ereignisse, Speicher, Wiederaufnahme
-- `src/c/testdata.h` – feste Testdaten (A mit Bouldern-Hinweis, B), **erzeugt**, nicht von Hand ändern
-- `src/pkjs/index.js` – Bote zum Server (kommt in Schritt 5)
+- `src/c/comm.c` – Sync mit dem Handy (AppMessage)
+- `src/c/testdata.h` – feste Testdaten (A mit Bouldern-Hinweis, B), **erzeugt**, nicht von Hand ändern; nur mit `TESTDATA 1` in `main.c`
+- `src/pkjs/index.js` – Bote zum Server (`POST sync`), merkt sich den Geräte-Schlüssel
+
+## Sync
+Die Uhr schickt alle noch nicht bestätigten Ereignisse als Bytes (12 je Ereignis) und die pid ihrer Vorab-Einheit.
+Der Server zerlegt die Liste (`splitLog`), schließt fertige Einheiten ab, trägt Bouldern ein und antwortet mit
+`ACK` (bis zu dieser Nummer gespeichert), ggf. neuer Vorab-Einheit (`PLAN`) und Änderungen (`UPS`).
+Wann: beim Start der App, nach „Speichern“ und Bouldern sofort, während des Trainings gesammelt alle 2 Min, im Menü „Sync“.
+Ohne Verbindung bleibt alles auf der Uhr und geht beim nächsten Sync raus (doppelt senden schadet nicht).
+
+## Uhr verbinden (Emulator)
+```
+cd ../web && python3 -m http.server 8080        # Einstellungsseite lokal
+pebble emu-app-config --emulator emery          # öffnet sie im Browser, Schlüssel geht an PebbleKit JS
+```
 
 ## Bauen und testen
 ```
@@ -32,4 +46,4 @@ cd ../server && deno run scripts/watch_testdata.ts > ../watch/src/c/testdata.h
 Trainings-Menü: Last ändern, Satz überspringen, Übung überspringen, Tut weh: Alternative, Einheit beenden, Später weiter (App zu, Einheit bleibt offen).
 
 ## Speicher
-Persistenter Speicher (ca. 4 KB): Vorab-Einheit (bis 2304 Bytes, Schlüssel 10–18), Ereignisse (bis 120 × 12 Bytes, Schlüssel 30–35), Zustand (Schlüssel 2). Der Stand der laufenden Einheit wird beim Start aus den Ereignissen neu berechnet. Solange es keine Verbindung gibt, werden bei voller Liste die Ereignisse alter, abgeschlossener Einheiten verworfen.
+Persistenter Speicher (ca. 4 KB): Vorab-Einheit (bis 2304 Bytes, Schlüssel 10–18), Ereignisse (bis 120 × 12 Bytes, Schlüssel 30–35), Zustand inkl. bestätigter Nummer (Schlüssel 2). Der Stand der laufenden Einheit wird beim Start aus den Ereignissen neu berechnet. Bestätigte Ereignisse werden gelöscht (außer denen der laufenden Einheit). Nur wenn die Liste lange ohne Verbindung voll läuft, fallen die ältesten abgeschlossenen Einheiten weg.

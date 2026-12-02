@@ -3,13 +3,16 @@
  * Ein Hauptfenster zeichnet je nach Bildschirm (s_scr), Menüs sind eigene Fenster.
  * Bildschirme und Knöpfe: SPEC.md 3.1. Daten, Ereignisse, Speicher: data.c.
  *
- * Schritt 3: feste Testdaten (testdata.h), noch keine Verbindung zum Handy.
+ * Verbindung zum Handy: comm.c (Sync). TESTDATA 1 = feste Testdaten ohne Handy (nur Emulator).
  */
 #include <pebble.h>
+#include "comm.h"
 #include "data.h"
-#include "testdata.h"
 
-#define TESTDATA 1
+#define TESTDATA 0
+#if TESTDATA
+#include "testdata.h"
+#endif
 
 enum { SCR_TODAY, SCR_SET, SCR_TIME, SCR_CARDIO, SCR_REST, SCR_RIR, SCR_END, SCR_SAVED, SCR_BOULDER, SCR_LOAD };
 
@@ -37,8 +40,14 @@ static int s_bo_field, s_bo_day, s_bo_min = 90, s_bo_rpe = 3;
 static int16_t s_load_edit;
 // Puls, Hinweis
 static int s_hr_now;
-static char s_toast[48];
+static char s_toast[100];
 static AppTimer *s_toast_timer;
+
+// Sync
+static char s_ups[320];   // Änderungen fürs nächste Mal (nach dem Speichern)
+static bool s_ups_new;    // s_ups gehört zur gerade gespeicherten Einheit
+static bool s_manual;     // Nutzer hat Sync/Tauschen gewählt: Ergebnis als Hinweis zeigen
+static int s_swap_want = -1;
 
 static const char *MODE_NAMES[] = { "Kurz", "Normal", "Lang" };
 
@@ -54,7 +63,7 @@ static void toast_clear(void *d) { s_toast[0] = 0; s_toast_timer = NULL; redraw(
 static void toast(const char *t) {
   snprintf(s_toast, sizeof(s_toast), "%s", t);
   if (s_toast_timer) app_timer_cancel(s_toast_timer);
-  s_toast_timer = app_timer_register(2500, toast_clear, NULL);
+  s_toast_timer = app_timer_register(strlen(t) > 40 ? 4500 : 2500, toast_clear, NULL);
   redraw();
 }
 
@@ -232,7 +241,10 @@ static void today_menu_cb(int id) {
       else plan_set(TESTDATA_A, sizeof(TESTDATA_A));
       toast(g_plan.type == 0 ? "Jetzt Einheit A" : "Jetzt Einheit B");
 #else
-      toast("Braucht Verbindung");
+      s_swap_want = g_plan.type == 0 ? 1 : 0;
+      s_manual = true;
+      comm_sync(s_swap_want);
+      toast("Frage den Server …");
 #endif
       break;
     case M_BOULDER:
@@ -241,14 +253,18 @@ static void today_menu_cb(int id) {
       redraw();
       break;
     case M_SYNC:
-      toast("Noch keine Verbindung (Testdaten)");
+      s_manual = true;
+      comm_sync(-1);
+      toast("Sync …");
       break;
   }
 }
 static void today_menu(void) {
   menu_begin("Menü", today_menu_cb);
-  menu_add(M_SWAP, g_plan.type == 0 ? "Stattdessen B" : "Stattdessen A");
-  menu_add(M_BOULDER, "Bouldern eintragen");
+  if (g_plan.ok) {
+    menu_add(M_SWAP, g_plan.type == 0 ? "Stattdessen B" : "Stattdessen A");
+    menu_add(M_BOULDER, "Bouldern eintragen");
+  }
   menu_add(M_SYNC, "Sync");
   menu_show();
 }
@@ -334,14 +350,21 @@ static void draw_today(GContext *ctx, GRect b) {
   char buf[64];
   if (!g_plan.ok) {
     header(ctx, b, "Training", GColorDarkGray);
-    graphics_draw_text(ctx, "Keine Einheit geladen. Bitte mit dem Handy verbinden.", F24B,
-                       GRect(8, 50, b.size.w - 16, 120), GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+    const char *msg = comm_state() == COMM_BUSY ? "Lade Einheit …"
+                      : comm_error()[0]                 ? comm_error()
+                                                        : "Keine Einheit geladen. Bitte mit dem Handy verbinden.";
+    graphics_draw_text(ctx, msg, F24B, GRect(8, 50, b.size.w - 16, 120), GTextOverflowModeWordWrap,
+                       GTextAlignmentCenter, NULL);
+    text(ctx, "Mitte lang: Sync", F18, GRect(0, b.size.h - 26, b.size.w, 22), GTextAlignmentCenter);
     return;
   }
   uint8_t type = g_run.active ? g_run.type : g_plan.type;
   snprintf(buf, sizeof(buf), "%c · Ganzkörper", type == 0 ? 'A' : 'B');
   header(ctx, b, buf, type_color(type));
-  snprintf(buf, sizeof(buf), "Woche %d/%d", g_plan.week_done, g_plan.week_goal);
+  uint16_t first, open = ev_unsent(&first);
+  if (comm_state() == COMM_BUSY) snprintf(buf, sizeof(buf), "Woche %d/%d · Sync", g_plan.week_done, g_plan.week_goal);
+  else if (open) snprintf(buf, sizeof(buf), "Woche %d/%d · %d offen", g_plan.week_done, g_plan.week_goal, open);
+  else snprintf(buf, sizeof(buf), "Woche %d/%d", g_plan.week_done, g_plan.week_goal);
   line_info(ctx, b, buf);
 
   if (g_run.active) {
@@ -530,10 +553,18 @@ static void draw_end(GContext *ctx, GRect b) {
 
 static void draw_saved(GContext *ctx, GRect b) {
   header(ctx, b, "Gespeichert", type_color(g_plan.type));
-  graphics_draw_text(ctx, "Gut gemacht!", F28B, GRect(6, 50, b.size.w - 12, 36), GTextOverflowModeWordWrap,
-                     GTextAlignmentCenter, NULL);
-  graphics_draw_text(ctx, "Was sich fürs nächste Mal ändert, kommt nach dem Sync.", F24B,
-                     GRect(8, 96, b.size.w - 16, 90), GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+  if (s_ups_new) {
+    text(ctx, "Nächstes Mal", F18B, GRect(6, 36, b.size.w - 12, 22), GTextAlignmentLeft);
+    graphics_draw_text(ctx, s_ups, F18, GRect(6, 58, b.size.w - 12, b.size.h - 86), GTextOverflowModeWordWrap,
+                       GTextAlignmentLeft, NULL);
+  } else {
+    graphics_draw_text(ctx, "Gut gemacht!", F28B, GRect(6, 50, b.size.w - 12, 36), GTextOverflowModeWordWrap,
+                       GTextAlignmentCenter, NULL);
+    const char *msg = comm_state() == COMM_BUSY ? "Wird übertragen …"
+                                                : "Ohne Verbindung. Wird beim nächsten Sync übertragen.";
+    graphics_draw_text(ctx, msg, F24B, GRect(8, 96, b.size.w - 16, 90), GTextOverflowModeWordWrap,
+                       GTextAlignmentCenter, NULL);
+  }
   text(ctx, "Mitte: fertig", F18, GRect(0, b.size.h - 26, b.size.w, 22), GTextAlignmentCenter);
 }
 
@@ -586,7 +617,8 @@ static void canvas_update(Layer *l, GContext *ctx) {
     case SCR_LOAD: draw_load(ctx, b); break;
   }
   if (s_toast[0]) {
-    GRect r = GRect(6, b.size.h - 64, b.size.w - 12, 56);
+    int h = strlen(s_toast) > 40 ? 78 : 56;
+    GRect r = GRect(6, b.size.h - h - 8, b.size.w - 12, h);
     graphics_context_set_fill_color(ctx, GColorBlack);
     graphics_fill_rect(ctx, r, 8, GCornersAll);
     graphics_context_set_text_color(ctx, GColorWhite);
@@ -738,7 +770,8 @@ static void on_select(ClickRecognizerRef r, void *c) {
     case SCR_REST: go_step(); break;
     case SCR_RIR: answer_rir(RIR_12); break;
     case SCR_END:
-      run_finish(s_rpe);
+      s_ups_new = false;
+      run_finish(s_rpe); // löst den Sync aus (on_event)
       hr_period(false);
       s_scr = SCR_SAVED;
       break;
@@ -762,7 +795,7 @@ static void on_select(ClickRecognizerRef r, void *c) {
 
 static void on_select_long(ClickRecognizerRef r, void *c) {
   switch (s_scr) {
-    case SCR_TODAY: if (g_plan.ok) today_menu(); break;
+    case SCR_TODAY: today_menu(); break;
     case SCR_CARDIO: s_cd_run = false; s_rest_end = 0; resolve(V_SKIP); break;
     case SCR_SET:
     case SCR_TIME: train_menu(); break;
@@ -795,6 +828,41 @@ static void click_config(void *c) {
   window_single_click_subscribe(BUTTON_ID_BACK, on_back);
 }
 
+/* ---------- Sync ---------- */
+
+static void on_event(uint8_t type) {
+  // Abschluss und Bouldern sofort hochladen, Sätze gesammelt (Akku)
+  if (type == EV_FINISH || type == EV_BOULDER) comm_sync(-1);
+  else comm_sync_later();
+}
+
+static void on_comm(CommEvent ev, const char *text) {
+  switch (ev) {
+    case COMM_EV_PLAN:
+      if (s_swap_want >= 0 && g_plan.type == s_swap_want) {
+        toast(g_plan.type == 0 ? "Jetzt Einheit A" : "Jetzt Einheit B");
+        s_swap_want = -1;
+        s_manual = false;
+      }
+      break;
+    case COMM_EV_UPS:
+      snprintf(s_ups, sizeof(s_ups), "%s", text);
+      s_ups_new = true;
+      break;
+    case COMM_EV_MSG:
+      if (s_manual || s_scr == SCR_TODAY) toast(text);
+      break;
+    case COMM_EV_STATE:
+      if (comm_state() == COMM_BUSY) break;
+      if (s_manual && comm_state() == COMM_OK) toast(s_swap_want >= 0 ? "Tauschen ging nicht" : "Sync fertig");
+      if (s_manual && comm_state() == COMM_OFFLINE) toast(comm_error());
+      s_swap_want = -1;
+      s_manual = false;
+      break;
+  }
+  redraw();
+}
+
 /* ---------- App ---------- */
 
 static void win_load(Window *w) {
@@ -813,6 +881,8 @@ static void init(void) {
   FNUM = fonts_get_system_font(FONT_KEY_LECO_42_NUMBERS);
 
   store_load();
+  g_on_event = on_event;
+  comm_init(on_comm);
 #if TESTDATA
   if (!g_plan.ok) plan_set(TESTDATA_A, sizeof(TESTDATA_A));
 #endif

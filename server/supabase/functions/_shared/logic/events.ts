@@ -115,3 +115,77 @@ export function resultsFromEvents(p: Preload, mode: Mode, events: WatchEvent[]):
   });
   return { results, cardioMin };
 }
+
+/** Ereignis-Liste der Uhr als Bytes (je 12: seq u16, type, item, set, pad, val i16, t u32; little endian). */
+export const EVENT_BYTES = 12;
+export function decodeEvents(bytes: ArrayLike<number>): WatchEvent[] {
+  const out: WatchEvent[] = [];
+  const b = Uint8Array.from(bytes);
+  const v = new DataView(b.buffer);
+  for (let o = 0; o + EVENT_BYTES <= b.length; o += EVENT_BYTES) {
+    out.push({
+      seq: v.getUint16(o, true),
+      type: b[o + 2],
+      item: b[o + 3],
+      set: b[o + 4],
+      val: v.getInt16(o + 6, true),
+      t: v.getUint32(o + 8, true),
+    });
+  }
+  return out;
+}
+
+/** Eine Einheit aus der Ereignis-Liste: START (val = pid, item = Stufe) bis FINISH (val = Anstrengung). */
+export interface LogSession {
+  pid: number;
+  mode: Mode;
+  startedAt: number;
+  finishedAt?: number;
+  rpe?: number;
+  hr?: { avg: number; max: number };
+  events: WatchEvent[];
+}
+export interface LogBoulder {
+  t: number;
+  daysBack: number;
+  minutes: number;
+  rpe: number;
+}
+
+const MODE_BY_NUM: Mode[] = ["kurz", "normal", "lang"];
+
+/** Zerlegt die Ereignis-Liste in Einheiten (abgeschlossen oder laufend) und Bouldern-Einträge.
+ *  Ereignisse vor dem ersten START (Reste alter Einheiten) werden ignoriert. */
+export function splitLog(events: WatchEvent[]): { sessions: LogSession[]; boulders: LogBoulder[] } {
+  const sessions: LogSession[] = [];
+  const boulders: LogBoulder[] = [];
+  let cur: LogSession | null = null;
+  for (const e of [...events].sort((a, b) => a.seq - b.seq)) {
+    switch (e.type) {
+      case EV.BOULDER:
+        boulders.push({ t: e.t, daysBack: e.item, minutes: e.val, rpe: e.set });
+        break;
+      case EV.START:
+        cur = { pid: e.val, mode: MODE_BY_NUM[e.item] ?? "normal", startedAt: e.t, events: [e] };
+        sessions.push(cur);
+        break;
+      case EV.FINISH:
+        if (cur) {
+          cur.events.push(e);
+          cur.finishedAt = e.t;
+          cur.rpe = e.val >= 1 && e.val <= 5 ? e.val : undefined;
+          cur = null;
+        }
+        break;
+      case EV.HR:
+        if (cur) {
+          cur.events.push(e);
+          if (e.val > 0) cur.hr = { avg: e.val, max: e.set };
+        }
+        break;
+      default:
+        cur?.events.push(e);
+    }
+  }
+  return { sessions, boulders };
+}
