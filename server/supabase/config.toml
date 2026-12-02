@@ -1,0 +1,6 @@
+# Minimal-Konfiguration für die Supabase-CLI (falls später genutzt).
+project_id = "trainingsplan"
+
+[functions.api]
+# Uhr und Kurzbefehl haben kein JWT, die Function prüft selbst (Login oder Geräte-Schlüssel).
+verify_jwt = false

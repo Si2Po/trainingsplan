@@ -16,6 +16,13 @@ Persönliche Trainings-App: Die **Pebble Time 2 ist das Hauptgerät**, Web/Handy
 - Plan-Werte (Sätze, Bereiche, Startlasten, Pausen) in `plan.ts` bzw. `exercises.ts` ändern, nicht in `logic.ts`.
 - Tests: `cd server && deno task test`. Imports mit `.ts`-Endung (Deno). Asserts aus `node:assert`.
 
+## Server (`server/supabase/`)
+- Supabase-Projekt `ooobavjqffkmwpnwfhcc` (Frankfurt), Zugriff für Claude über den MCP-Server `supabase-training` (`.mcp.json`, nur dieses Projekt).
+- `migrations/` SQL (Tabellen + RLS), `functions/api/index.ts` Edge Function (dünn: Anmeldung, DB, JSON), Logik nur in `functions/_shared/logic/`.
+- `logic/events.ts`: Ereignisse der Uhr → Ergebnisse (`resultsFromEvents`), Items je Stufe (`itemsForMode`).
+- `api` läuft mit `verify_jwt = false` und prüft selbst: Web per Login-JWT, Uhr/Kurzbefehl per `X-Device-Token` (in der DB nur SHA-256).
+- Vorab-Einheiten liegen in `active_session.session.preloads` (nach `pid`), damit `finish` auch mit einer älteren Vorab-Einheit der Uhr klappt.
+
 ## Uhr (`watch/`)
 - `src/c/main.c` Bildschirme/Knöpfe, `src/c/data.c` Format lesen, Ereignisse, Speicher, Wiederaufnahme. Details in `watch/README.md`.
 - Byte-Format der Vorab-Einheit: `logic/watchformat.ts` (Encoder, mit Tests) und `plan_parse` in `data.c` **immer gemeinsam ändern** (Version hochzählen).
