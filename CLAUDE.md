@@ -21,7 +21,9 @@ Persönliche Trainings-App: Die **Pebble Time 2 ist das Hauptgerät**, Web/Handy
 - `migrations/` SQL (Tabellen + RLS), `functions/api/index.ts` Edge Function (dünn: Anmeldung, DB, JSON), Logik nur in `functions/_shared/logic/`.
 - `logic/events.ts`: Ereignisse der Uhr → Ergebnisse (`resultsFromEvents`), Items je Stufe (`itemsForMode`).
 - `api` läuft mit `verify_jwt = false` und prüft selbst: Web per Login-JWT, Uhr/Kurzbefehl per `X-Device-Token` (in der DB nur SHA-256).
-- Vorab-Einheiten liegen in `active_session.session.preloads` (nach `pid`), damit `finish` auch mit einer älteren Vorab-Einheit der Uhr klappt.
+- Vorab-Einheiten liegen in `active_session.session.preloads` (nach `pid`), damit `finish` auch mit einer älteren Vorab-Einheit der Uhr klappt. Vergleich mit `stable()` (jsonb ordnet Schlüssel um).
+- Neue Tabellen brauchen **ausdrückliche `grant`s** (dieses Projekt vergibt keine Standardrechte) – siehe `..._grants.sql`.
+- Hochladen ohne Supabase-CLI: `cd server && node scripts/bundle_api.mjs` baut `dist/api/index.ts` (eine Datei), die per MCP `deploy_edge_function` (Name `api`, `verify_jwt: false`) hochgeladen wird.
 
 ## Uhr (`watch/`)
 - `src/c/main.c` Bildschirme/Knöpfe, `src/c/data.c` Format lesen, Ereignisse, Speicher, Wiederaufnahme. Details in `watch/README.md`.

@@ -10,3 +10,4 @@ server/supabase/.temp/
 # Editor / System
 .vscode/
 .DS_Store
+dist/

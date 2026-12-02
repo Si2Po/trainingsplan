@@ -23,10 +23,10 @@ import {
 import { itemsForMode, mergeEvents, resultsFromEvents, type WatchEvent } from "../_shared/logic/events.ts";
 import { encodePreload } from "../_shared/logic/watchformat.ts";
 
-type Kind = "web" | "watch" | "shortcut";
+type Client = "web" | "watch" | "shortcut";
 interface Who {
   userId: string;
-  kind: Kind;
+  kind: Client;
 }
 
 const CORS = {
@@ -60,6 +60,17 @@ function newToken(): string {
   return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+/** JSON mit sortierten Schlüsseln: jsonb in Postgres ändert die Reihenfolge. */
+function stable(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    const keys = Object.keys(o).filter((k) => o[k] !== undefined).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${stable(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
+}
+
 /** Kalendertag in Berlin (YYYY-MM-DD). */
 function berlinDay(d: Date = new Date()): string {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(d);
@@ -90,7 +101,7 @@ async function who(req: Request): Promise<Who> {
   throw new HttpError(401, "Nicht angemeldet");
 }
 
-function allow(w: Who, ...kinds: Kind[]) {
+function allow(w: Who, ...kinds: Client[]) {
   if (!kinds.includes(w.kind)) throw new HttpError(403, "Nicht erlaubt für dieses Gerät");
 }
 
@@ -140,18 +151,20 @@ async function buildToday(userId: string) {
 
   let pid: number;
   let preload: Preload;
-  if (s?.started && s.preloads[s.started.pid]) {
-    pid = s.started.pid;
-    preload = s.preloads[String(pid)];
+  // Eine gestartete Einheit gilt höchstens 12 h (abgebrochene Einheiten blockieren sonst den Vorschlag)
+  const running = s?.started && Date.now() / 1000 - s.started.started_at < 12 * 3600;
+  if (running && s!.started && s!.preloads[String(s!.started.pid)]) {
+    pid = s!.started.pid;
+    preload = s!.preloads[String(pid)];
   } else {
     preload = t.preload;
-    const same = s && JSON.stringify(s.preloads[String(s.current)]) === JSON.stringify(preload);
+    const same = !!s && stable(s.preloads[String(s.current)]) === stable(preload);
     pid = same ? s!.current : crypto.getRandomValues(new Uint32Array(1))[0];
     if (!same) {
       const preloads = { ...(s?.preloads ?? {}), [String(pid)]: preload };
       const keys = Object.keys(preloads);
       for (const k of keys.slice(0, Math.max(0, keys.length - KEEP_PRELOADS))) delete preloads[k];
-      await saveActive(userId, { current: pid, preloads, started: s?.started }, events);
+      await saveActive(userId, { current: pid, preloads, started: running ? s?.started : undefined }, events);
     }
   }
   const bytes = encodePreload(preload, {
