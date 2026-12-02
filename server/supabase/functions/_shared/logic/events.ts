@@ -189,3 +189,8 @@ export function splitLog(events: WatchEvent[]): { sessions: LogSession[]; boulde
   }
   return { sessions, boulders };
 }
+
+/** Wurde mindestens ein Satz geschafft? Leere Einheiten (nur übersprungen/sofort beendet) werden nicht gespeichert. */
+export function hasWork(results: ItemResult[]): boolean {
+  return results.some((r) => r.done.some((v) => v != null));
+}

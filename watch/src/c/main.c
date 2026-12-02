@@ -48,6 +48,7 @@ static char s_ups[320];   // Änderungen fürs nächste Mal (nach dem Speichern)
 static bool s_ups_new;    // s_ups gehört zur gerade gespeicherten Einheit
 static bool s_manual;     // Nutzer hat Sync/Tauschen gewählt: Ergebnis als Hinweis zeigen
 static int s_swap_want = -1;
+static bool s_discarded;  // beendet ohne einen geschafften Satz: Server verwirft die Einheit
 
 static const char *MODE_NAMES[] = { "Kurz", "Normal", "Lang" };
 
@@ -75,6 +76,14 @@ static void hr_period(bool on) {
 #if defined(PBL_HEALTH)
   health_service_set_heart_rate_sample_period(on ? 5 : 0);
 #endif
+}
+
+/* Mindestens ein Satz geschafft? (sonst wird die Einheit nicht gespeichert) */
+static bool run_any_done(void) {
+  for (int i = 0; i < g_plan.nitems; i++)
+    for (int j = 0; j < MAX_SETS; j++)
+      if (g_run.val[i][j] != V_OPEN && g_run.val[i][j] != V_SKIP) return true;
+  return false;
 }
 
 /* Anzahl Sätze des Items in dieser Stufe */
@@ -547,13 +556,16 @@ static void draw_end(GContext *ctx, GRect b) {
   text(ctx, buf, FNUM, GRect(0, 132, b.size.w, 50), GTextAlignmentCenter);
   static const char *RPE[] = { "", "sehr leicht", "leicht", "mittel", "schwer", "sehr schwer" };
   graphics_context_set_text_color(ctx, GColorDarkGray);
-  snprintf(buf, sizeof(buf), "%s · Mitte: speichern", RPE[s_rpe]);
+  snprintf(buf, sizeof(buf), "%s · Mitte: %s", RPE[s_rpe], run_any_done() ? "speichern" : "verwerfen");
   text(ctx, buf, F18, GRect(0, b.size.h - 26, b.size.w, 22), GTextAlignmentCenter);
 }
 
 static void draw_saved(GContext *ctx, GRect b) {
-  header(ctx, b, "Gespeichert", type_color(g_plan.type));
-  if (s_ups_new) {
+  header(ctx, b, s_discarded ? "Verworfen" : "Gespeichert", s_discarded ? GColorDarkGray : type_color(g_plan.type));
+  if (s_discarded) {
+    graphics_draw_text(ctx, "Kein Satz geschafft. Die Einheit zählt nicht und kommt beim nächsten Mal wieder.", F24B,
+                       GRect(8, 50, b.size.w - 16, 130), GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+  } else if (s_ups_new) {
     text(ctx, "Nächstes Mal", F18B, GRect(6, 36, b.size.w - 12, 22), GTextAlignmentLeft);
     graphics_draw_text(ctx, s_ups, F18, GRect(6, 58, b.size.w - 12, b.size.h - 86), GTextOverflowModeWordWrap,
                        GTextAlignmentLeft, NULL);
@@ -771,6 +783,7 @@ static void on_select(ClickRecognizerRef r, void *c) {
     case SCR_RIR: answer_rir(RIR_12); break;
     case SCR_END:
       s_ups_new = false;
+      s_discarded = !run_any_done();
       run_finish(s_rpe); // löst den Sync aus (on_event)
       hr_period(false);
       s_scr = SCR_SAVED;

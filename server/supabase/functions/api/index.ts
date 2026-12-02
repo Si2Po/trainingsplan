@@ -23,6 +23,7 @@ import {
 } from "../_shared/logic/logic.ts";
 import {
   decodeEvents,
+  hasWork,
   itemsForMode,
   type LogSession,
   mergeEvents,
@@ -207,8 +208,13 @@ async function buildToday(userId: string) {
 
 // ---------- Endpunkte ----------
 
-/** Eine von der Uhr abgeschlossene Einheit auswerten und speichern. null = Vorab-Einheit unbekannt. */
-async function finishSession(userId: string, s: Active | null, seg: LogSession): Promise<string[] | null> {
+/** Eine von der Uhr abgeschlossene Einheit auswerten und speichern.
+ *  null = Vorab-Einheit unbekannt, "empty" = kein Satz geschafft (wird verworfen). */
+async function finishSession(
+  userId: string,
+  s: Active | null,
+  seg: LogSession,
+): Promise<string[] | "empty" | null> {
   const clientId = `w:${seg.pid}:${seg.startedAt}`;
   const prev = check(
     await db.from("sessions").select("ups").eq("user_id", userId).eq("client_id", clientId).maybeSingle(),
@@ -218,6 +224,7 @@ async function finishSession(userId: string, s: Active | null, seg: LogSession):
   const preload = s?.preloads[String(seg.pid)];
   if (!preload) return null;
   const { results, cardioMin } = resultsFromEvents(preload, seg.mode, seg.events);
+  if (!hasWork(results)) return "empty";
   const items = itemsForMode(preload, seg.mode).filter((i): i is SessionItem => !!i);
 
   const settings = await loadSettings(userId);
@@ -272,7 +279,8 @@ async function sync(w: Who, body: SyncBody) {
   for (const seg of log.sessions) {
     if (seg.finishedAt == null) continue;
     const r = await finishSession(w.userId, s, seg);
-    if (r) {
+    if (r === "empty") ups = ["Kein Satz geschafft, Einheit verworfen"];
+    else if (r) {
       ups = r;
       want = undefined;
     } else notes.push("Eine Einheit war dem Server unbekannt");

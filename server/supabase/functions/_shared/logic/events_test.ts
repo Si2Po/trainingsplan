@@ -1,6 +1,6 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert";
 import { buildPreload, evaluate, type SessionItem, withDefaults } from "./logic.ts";
-import { decodeEvents, EV, itemsForMode, mergeEvents, resultsFromEvents, splitLog, type WatchEvent } from "./events.ts";
+import { decodeEvents, EV, hasWork, itemsForMode, mergeEvents, resultsFromEvents, splitLog, type WatchEvent } from "./events.ts";
 import { encodeLoad } from "./watchformat.ts";
 
 const p = buildPreload("A", withDefaults());
@@ -89,4 +89,11 @@ Deno.test("Ereignis-Liste zerlegen: Reste, fertige Einheit, Bouldern, laufende E
   assertEquals(a.finishedAt! - a.startedAt, 3);
   assertEquals([b.pid, b.mode, b.finishedAt, b.events.length], [778, "kurz", undefined, 2]);
   assertEquals(boulders, [{ t: log[5].t, daysBack: 1, minutes: 90, rpe: 3 }]);
+});
+
+Deno.test("Leere Einheit: nichts geschafft, nur übersprungen", () => {
+  const g = idx("b_goblet");
+  assertEquals(hasWork(resultsFromEvents(p, "normal", [ev(EV.START)]).results), false);
+  assertEquals(hasWork(resultsFromEvents(p, "normal", [ev(EV.START), ev(EV.SKIP, g, 0)]).results), false);
+  assertEquals(hasWork(resultsFromEvents(p, "normal", [ev(EV.START), ev(EV.SET, g, 0, 10)]).results), true);
 });
