@@ -75,3 +75,42 @@ table.items td { padding: 6px 4px; border-top: 1px solid var(--line); vertical-a
 .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .row button { margin: 0; }
 [hidden] { display: none !important; }
+
+/* Woche */
+.weekhead { display: flex; align-items: baseline; gap: 10px; }
+.big { font-size: 2rem; }
+.week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 10px; text-align: center; }
+.day { padding: 6px 0; border-radius: 8px; min-height: 58px; }
+.day.today { outline: 2px solid var(--accent); }
+.day.future { opacity: .45; }
+.dots { display: flex; flex-direction: column; align-items: center; gap: 2px; margin-top: 4px; }
+.dot { font-size: .75rem; font-weight: 700; border: 2px solid currentColor; border-radius: 6px; padding: 0 5px; }
+.exhead { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.exhead button { margin: 0; }
+
+/* Training */
+.live { position: sticky; top: calc(46px + env(safe-area-inset-top)); z-index: 4; background: var(--accent); color: var(--accent-text); font-weight: 700; text-align: center; padding: 8px; border-radius: 0 0 10px 10px; margin: 0 -4px; }
+.restbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: flex; align-items: center; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--text); color: var(--bg); }
+.restbar .resttxt { flex: 1; text-align: center; }
+.restbar .resttxt b { font-size: 1.8rem; font-variant-numeric: tabular-nums; }
+.restbar button { background: transparent; color: var(--bg); border: 1px solid var(--bg); }
+.exc.alldone { opacity: .6; }
+.cue { margin: 4px 0 8px; }
+.set { padding: 8px 0; border-top: 1px solid var(--line); }
+.setlbl { display: block; font-size: .85rem; font-weight: 600; margin-bottom: 4px; }
+.setctl { display: flex; align-items: center; gap: 6px; }
+.setctl input { width: 4.5em; text-align: center; font-size: 1.15rem; font-weight: 700; padding: 8px 4px; }
+.unit { min-width: 2.4em; }
+button.pm { width: auto; min-width: 44px; margin: 0; padding: 9px 10px; background: transparent; color: var(--text); border: 1px solid var(--line); }
+button.pm.wide { width: 100%; margin-top: 6px; color: var(--accent); border-color: var(--accent); }
+button.chk { width: 48px; height: 44px; margin: 0 0 0 auto; padding: 0; font-size: 1.3rem; background: transparent; color: var(--muted); border: 2px solid var(--line); }
+button.chk.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.set.done input { border-color: var(--accent); }
+.set.skipped .setlbl { color: var(--muted); }
+.loadrow { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; }
+.loadrow select { width: auto; flex: 1; }
+.loadval { min-width: 5em; text-align: center; }
+.rir { margin-top: 10px; }
+.howto { margin-top: 10px; }
+.howto ol { padding-left: 1.3em; }
+main:has(.restbar:not([hidden])) { padding-bottom: 90px; }

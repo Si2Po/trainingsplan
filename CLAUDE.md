@@ -1,6 +1,6 @@
 # Trainingsplan
 
-Persönliche Trainings-App: Die **Pebble Time 2 ist das Hauptgerät**, Web/Handy zum Einrichten und Nachlesen, Supabase rechnet und speichert, ein iOS-Kurzbefehl trägt Einheiten in Apple Health ein.
+Persönliche Trainings-App: Die **Pebble Time 2 ist das Hauptgerät**, Web/Handy zum Einrichten, Nachlesen und – wenn gewünscht – auch zum Trainieren, Supabase rechnet und speichert, ein iOS-Kurzbefehl trägt Einheiten in Apple Health ein.
 
 **Maßgeblich ist `SPEC.md`** (Konzept, Bildschirme, Tabellen, Reihenfolge der Schritte). Bei Widerspruch gilt die Spec; Abweichungen mit dem Nutzer klären, nicht still ändern.
 
@@ -21,6 +21,7 @@ Persönliche Trainings-App: Die **Pebble Time 2 ist das Hauptgerät**, Web/Handy
 - Supabase-Projekt `ooobavjqffkmwpnwfhcc` (Frankfurt), Zugriff für Claude über den MCP-Server `supabase-training` (`.mcp.json`, nur dieses Projekt).
 - `migrations/` SQL (Tabellen + RLS), `functions/api/index.ts` Edge Function (dünn: Anmeldung, DB, JSON), Logik nur in `functions/_shared/logic/`.
 - `logic/events.ts`: Ereignisse der Uhr → Ergebnisse (`resultsFromEvents`), Items je Stufe (`itemsForMode`), Bytes lesen (`decodeEvents`), Liste in Einheiten/Bouldern zerlegen (`splitLog`).
+- Die Web-App trainiert mit denselben Ereignissen: `POST finish` (fertige Einheit), `POST want` (A/B tauschen).
 - Die Uhr spricht nur `POST sync` (Ereignis-Bytes rein; ACK, Vorab-Einheit, Änderungen raus). START-Ereignis trägt die pid (darum pid ≤ 32767).
 - `api` läuft mit `verify_jwt = false` und prüft selbst: Web per Login-JWT, Uhr/Kurzbefehl per `X-Device-Token` (in der DB nur SHA-256).
 - Vorab-Einheiten liegen in `active_session.session.preloads` (nach `pid`), damit `finish` auch mit einer älteren Vorab-Einheit der Uhr klappt. Vergleich mit `stable()` (jsonb ordnet Schlüssel um).

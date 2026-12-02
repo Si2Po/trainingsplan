@@ -1,0 +1,342 @@
+// Training in der Web-App (wie im alten Prototyp): alle Übungen auf einer Seite, Sätze abhaken,
+// Pausen-Timer, Zeit-Timer, Last/Alternative ändern, „Wdh übrig?“, Beenden mit Anstrengung.
+import { EX } from "../data.js";
+import { el, fmtLoad } from "../lib.js";
+import { addEvent, decodeLoad, dropRun, encodeLoad, EV, finishRun, plan, state } from "../run.js";
+import { BANDS } from "../data.js";
+
+const BLOCK = { warm: "Aufwärmen", main: "Hauptteil", posture: "Haltung", extra: "Extra", cardio: "Walking Pad" };
+const MODE = { kurz: "Kurz", normal: "Normal", lang: "Lang" };
+const RIR = [[0, "0"], [1, "1–2"], [2, "3+"]];
+
+// ---------- Ton, Vibration, Bildschirm anlassen ----------
+let audio;
+function beep(times = 1) {
+  try {
+    audio ??= new AudioContext();
+    for (let i = 0; i < times; i++) {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.frequency.value = 880;
+      g.gain.value = 0.2;
+      o.connect(g).connect(audio.destination);
+      const t = audio.currentTime + i * 0.3;
+      o.start(t);
+      o.stop(t + 0.18);
+    }
+  } catch { /* kein Ton möglich */ }
+  navigator.vibrate?.(times > 1 ? [200, 100, 200] : 200);
+}
+let wake;
+async function keepAwake(on) {
+  try {
+    if (on && !wake && "wakeLock" in navigator) wake = await navigator.wakeLock.request("screen");
+    if (!on && wake) { await wake.release(); wake = null; }
+  } catch { /* egal */ }
+}
+
+const clock = (sec) => `${Math.floor(Math.max(0, sec) / 60)}:${String(Math.max(0, sec) % 60).padStart(2, "0")}`;
+
+export function training(root, r, onDone) {
+  const { seq, n } = plan(r);
+  const items = r.preload.items;
+  let st = state(r);
+  const draft = {}; // eingegebene, noch nicht abgehakte Werte: "i.j" → Zahl
+  let rpe = 3;
+  let rest = null; // { end, next }
+  let timer = null; // Zeitübung: { i, j, end, start, phase, max }
+
+  // Feste Leisten (bleiben beim Neuzeichnen stehen)
+  const live = el("div", { class: "live" });
+  const restBar = el("div", { class: "restbar", hidden: true });
+  const body = el("div");
+  root.replaceChildren(live, body, restBar);
+  keepAwake(true);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && keepAwake(true));
+
+  const exOf = (i, j) => {
+    const it = items[i];
+    if (st.alt[i] >= 0) return it.alts[st.alt[i]].ex;
+    return it.sets[j]?.ex ?? it.ex;
+  };
+  const range = (i, j) => {
+    const it = items[i];
+    if (st.alt[i] >= 0) return it.alts[st.alt[i]].sets[0];
+    return it.sets[j];
+  };
+  const plannedLoad = (i) => {
+    const it = items[i];
+    return st.alt[i] >= 0 ? it.alts[st.alt[i]].sets[0].load : it.sets[n[i] - 1].load;
+  };
+  const curLoad = (i) => {
+    const p = plannedLoad(i);
+    return st.load[i] !== undefined && p != null ? decodeLoad(st.load[i]) : p;
+  };
+  const doneCount = () => st.val.reduce((s, v) => s + v.filter((x) => x != null).length, 0);
+
+  function prefill(i, j) {
+    const key = `${i}.${j}`;
+    if (draft[key] != null) return draft[key];
+    if (st.val[i][j] != null) return st.val[i][j];
+    const s = range(i, j);
+    if (j > 0 && exOf(i, j - 1) === exOf(i, j) && st.val[i][j - 1] > 0) return st.val[i][j - 1];
+    if (s.max) return s.hi || 30;
+    const t = items[i].target;
+    if (st.alt[i] < 0 && t >= s.lo && t <= s.hi) return t;
+    return s.lo;
+  }
+
+  function emit(type, i, j, val) {
+    addEvent(r, type, i, j, val);
+    st = state(r);
+  }
+
+  function nextOpen(fromIdx) {
+    for (let k = fromIdx + 1; k < seq.length; k++) if (st.val[seq[k].item][seq[k].set] === undefined) return seq[k];
+    return null;
+  }
+
+  function tick(i, j, value) {
+    emit(EV.SET, i, j, value);
+    delete draft[`${i}.${j}`];
+    const idx = seq.findIndex((s) => s.item === i && s.set === j);
+    const nx = nextOpen(idx);
+    if (nx && seq[idx].rest > 0) rest = { end: Date.now() + seq[idx].rest * 1000, next: nx, warned: false };
+    else rest = null;
+    draw();
+  }
+
+  // ---------- Zeichnen ----------
+  function setRow(i, j) {
+    const ex = EX[exOf(i, j)];
+    const v = st.val[i][j];
+    const done = v != null;
+    const s = range(i, j);
+    const unit = ex.kind === "time" ? "s" : ex.kind === "cardio" ? "Min" : "Wdh";
+    const input = el("input", {
+      type: "number", inputmode: "numeric", min: 0, max: 999, value: prefill(i, j),
+      onchange: () => {
+        const x = Math.max(0, Math.round(Number(input.value) || 0));
+        if (done) emit(EV.SET, i, j, x); else draft[`${i}.${j}`] = x;
+      },
+    });
+    const step = (d) => el("button", {
+      class: "pm", type: "button",
+      onclick: () => {
+        const x = Math.max(0, (Number(input.value) || 0) + d);
+        input.value = x;
+        if (done) emit(EV.SET, i, j, x); else draft[`${i}.${j}`] = x;
+      },
+    }, d > 0 ? "+" : "−");
+    const d = ex.kind === "time" ? 5 : 1;
+    const label = [`Satz ${j + 1}`];
+    if (items[i].sets[j]?.max && items[i].ladder === "pullup") label.push("frei");
+    else if (items[i].sets[j]?.ex === "z_band_pull" && st.alt[i] < 0) label.push("mit Band");
+    if (ex.perSide) label.push("pro Seite");
+
+    let timerBtn = null;
+    if (ex.kind === "time" && !done) {
+      const running = timer && timer.i === i && timer.j === j;
+      timerBtn = el("button", {
+        class: "secondary pm wide", type: "button",
+        onclick: () => {
+          if (running) { // früher stoppen
+            const secs = timer.max
+              ? Math.round((Date.now() - timer.start) / 1000)
+              : Math.max(0, timer.target - Math.ceil((timer.end - Date.now()) / 1000));
+            timer = null;
+            tick(i, j, secs);
+            return;
+          }
+          const target = Number(input.value) || s.lo;
+          timer = { i, j, max: !!s.max, start: Date.now(), end: Date.now() + target * 1000, phase: ex.perSide ? 1 : 2, target };
+          draw();
+        },
+      }, running ? "Stopp" : (s.max ? "Start (hochzählen)" : "Timer"));
+      timerBtn.dataset.timer = `${i}.${j}`;
+    }
+
+    return el("div", { class: `set${done ? " done" : v === null ? " skipped" : ""}` },
+      el("span", { class: "setlbl" }, label.join(" · "), v === null ? el("span", { class: "muted" }, " – ausgelassen") : null),
+      el("div", { class: "setctl" },
+        step(-d), input, step(d), el("span", { class: "muted unit" }, unit),
+        el("button", {
+          class: `chk${done ? " on" : ""}`, type: "button", "aria-label": `Satz ${j + 1} erledigt`,
+          onclick: () => {
+            if (done) { emit(EV.SKIP, i, j, 0); draw(); }
+            else tick(i, j, Math.max(0, Math.round(Number(input.value) || 0)));
+          },
+        }, "✓"),
+      ),
+      timerBtn,
+    );
+  }
+
+  function loadRow(i) {
+    const l = curLoad(i);
+    if (l == null) return null;
+    const set = (x) => { emit(EV.LOAD, i, 0, encodeLoad(x)); draw(); };
+    if (typeof l === "string") {
+      return el("div", { class: "loadrow" }, el("span", {}, "Band"),
+        el("select", { onchange: (e) => set(e.target.value) }, BANDS.map((b) => el("option", { value: b, selected: b === l }, b))));
+    }
+    const stp = r.step || 2;
+    return el("div", { class: "loadrow" }, el("span", {}, "Gewicht"),
+      el("button", { class: "pm", type: "button", onclick: () => set(Math.max(0, Math.round((l - stp) * 100) / 100)) }, "−"),
+      el("b", { class: "loadval" }, fmtLoad(l)),
+      el("button", { class: "pm", type: "button", onclick: () => set(Math.round((l + stp) * 100) / 100) }, "+"));
+  }
+
+  function itemCard(i) {
+    const it = items[i];
+    const exId = st.alt[i] >= 0 ? it.alts[st.alt[i]].ex : it.ex;
+    const ex = EX[exId];
+    const s0 = range(i, n[i] - 1);
+    const unit = ex.kind === "time" ? " s" : ex.kind === "cardio" ? " Min" : "";
+    let tgt = s0.max ? "so viele wie möglich" : s0.lo === s0.hi ? `${s0.lo}${unit}` : `${s0.lo}–${s0.hi}${unit}`;
+    if (st.alt[i] < 0 && !s0.max && s0.lo < s0.hi && it.target >= s0.lo && it.target <= s0.hi) tgt += ` · Ziel ${it.target}`;
+    const allDone = st.val[i].slice(0, n[i]).every((v) => v !== undefined);
+    const askRir = it.progress && ex.kind === "reps" && st.val[i][n[i] - 1] != null;
+
+    return el("div", { class: `card exc${allDone ? " alldone" : ""}` },
+      el("div", { class: "exhead" },
+        el("div", {}, el("b", {}, ex.name ?? ex.short), el("br"), el("span", { class: "muted small" }, `${n[i]} × ${tgt}${it.optional ? " · freiwillig" : ""}`)),
+      ),
+      el("p", { class: "cue muted small" }, ex.cue),
+      loadRow(i),
+      Array.from({ length: n[i] }, (_, j) => setRow(i, j)),
+      askRir ? el("div", { class: "rir" }, el("span", {}, "Wie viele wären noch gegangen?"),
+        el("div", { class: "segs" }, RIR.map(([v, label]) => el("button", {
+          class: `seg${st.rir[i] === v ? " on" : ""}`, type: "button",
+          onclick: () => { emit(EV.RIR, i, 0, v); draw(); },
+        }, label)))) : null,
+      el("details", { class: "howto" },
+        el("summary", { class: "muted small" }, "Anleitung · Alternative"),
+        ex.steps ? el("ol", {}, ex.steps.map((x) => el("li", {}, x))) : null,
+        ex.wrist ? el("p", { class: "hint" }, ex.wrist) : null,
+        it.alts.length ? el("div", {},
+          el("label", {}, "Tut weh? Stattdessen:"),
+          el("select", {
+            onchange: (e) => { emit(EV.ALT, i, 0, Number(e.target.value)); draw(); },
+          }, [[-1, `${EX[it.ex].short} (geplant)`], ...it.alts.map((a, k) => [k, EX[a.ex].short])].map(([v, label]) =>
+            el("option", { value: v, selected: v === st.alt[i] }, label)))) : null,
+      ),
+    );
+  }
+
+  function finishCard() {
+    const out = el("div", { class: "msg" });
+    const btn = el("button", {
+      type: "button",
+      onclick: async () => {
+        const empty = doneCount() === 0;
+        if (empty && !confirm("Noch kein Satz geschafft. Die Einheit wird verworfen. Trotzdem beenden?")) return;
+        btn.disabled = true;
+        out.textContent = "Speichere …";
+        try {
+          const res = await finishRun(r, rpe);
+          keepAwake(false);
+          clearInterval(loop);
+          showResult(res);
+        } catch (e) {
+          out.textContent = e.message;
+          out.classList.add("err");
+        }
+      },
+    }, "Einheit beenden");
+    return el("div", { class: "card" },
+      el("h2", {}, "Fertig?"),
+      el("label", {}, "Anstrengung"),
+      el("div", { class: "segs" }, [1, 2, 3, 4, 5].map((v) => el("button", {
+        class: `seg${rpe === v ? " on" : ""}`, type: "button", onclick: () => { rpe = v; draw(); },
+      }, String(v)))),
+      el("p", { class: "muted small" }, ["sehr leicht", "leicht", "mittel", "schwer", "sehr schwer"][rpe - 1]),
+      btn, out,
+      el("button", {
+        class: "secondary", type: "button",
+        onclick: () => {
+          if (!confirm("Einheit verwerfen? Nichts davon wird gespeichert.")) return;
+          dropRun(); keepAwake(false); clearInterval(loop); onDone();
+        },
+      }, "Verwerfen"),
+    );
+  }
+
+  function showResult(res) {
+    live.hidden = restBar.hidden = true;
+    let content;
+    if (res.queued) content = el("p", {}, "Keine Verbindung. Die Einheit ist auf diesem Gerät gespeichert und wird beim nächsten Öffnen übertragen.");
+    else if (!res.saved) content = el("p", {}, "Kein Satz geschafft – die Einheit wurde verworfen und zählt nicht.");
+    else content = [el("p", {}, "Gut gemacht!"), el("h3", {}, "Fürs nächste Mal"),
+      res.ups.length ? el("ul", {}, res.ups.map((u) => el("li", {}, u))) : el("p", { class: "muted" }, "Keine Änderungen")];
+    body.replaceChildren(el("div", { class: "card" }, el("h2", {}, res.queued ? "Gespeichert (offline)" : "Gespeichert"), content,
+      el("button", { type: "button", onclick: onDone }, "Fertig")));
+  }
+
+  function draw() {
+    const kids = [];
+    let block = null;
+    const order = [...new Set(seq.map((s) => s.item))];
+    for (const i of order) {
+      if (items[i].block !== block) {
+        block = items[i].block;
+        const pair = block === "main" ? " · Paare im Wechsel" : "";
+        kids.push(el("h2", { class: "section" }, BLOCK[block] + pair));
+      }
+      kids.push(itemCard(i));
+    }
+    kids.push(finishCard());
+    const y = window.scrollY;
+    body.replaceChildren(...kids);
+    window.scrollTo(0, y);
+    update();
+  }
+
+  // ---------- Sekunden-Takt ----------
+  function update() {
+    if (!live.isConnected) { clearInterval(loop); keepAwake(false); return; } // anderer Bereich gewählt
+    const started = r.events[0].t * 1000;
+    live.textContent = `${r.type} · ${MODE[r.mode]} · ${clock(Math.round((Date.now() - started) / 1000))} · ${doneCount()} Sätze`;
+
+    if (rest) {
+      const left = Math.ceil((rest.end - Date.now()) / 1000);
+      if (left <= 10 && !rest.warned) { rest.warned = true; beep(1); }
+      if (left <= 0) { beep(2); rest = null; }
+      else {
+        const nx = rest.next;
+        restBar.hidden = false;
+        restBar.replaceChildren(
+          el("button", { class: "pm", type: "button", onclick: () => { rest.end -= 15000; update(); } }, "−15"),
+          el("div", { class: "resttxt" }, el("b", {}, clock(left)), el("br"),
+            el("span", { class: "small" }, `Danach: ${EX[exOf(nx.item, nx.set)].short}, Satz ${nx.set + 1}`)),
+          el("button", { class: "pm", type: "button", onclick: () => { rest.end += 15000; update(); } }, "+15"),
+          el("button", { class: "pm", type: "button", onclick: () => { rest = null; update(); } }, "Weiter"),
+        );
+      }
+    }
+    if (!rest) restBar.hidden = true;
+
+    if (timer) {
+      const btn = body.querySelector(`[data-timer="${timer.i}.${timer.j}"]`);
+      if (timer.max) {
+        if (btn) btn.textContent = `Stopp · ${clock(Math.round((Date.now() - timer.start) / 1000))}`;
+      } else {
+        const left = Math.ceil((timer.end - Date.now()) / 1000);
+        if (left <= 0) {
+          if (timer.phase === 1) { // Seitenwechsel
+            beep(1);
+            timer.phase = 2;
+            timer.end = Date.now() + timer.target * 1000;
+          } else {
+            beep(2);
+            const { i, j, target } = timer;
+            timer = null;
+            tick(i, j, target);
+            return;
+          }
+        } else if (btn) btn.textContent = `Stopp · ${clock(left)}${timer.phase === 1 ? " · Seite 1" : ""}`;
+      }
+    }
+  }
+  const loop = setInterval(update, 500);
+  draw();
+}

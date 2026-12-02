@@ -203,6 +203,9 @@ async function buildToday(userId: string) {
     pid,
     preload,
     bytes,
+    step: settings.step,
+    // läuft gerade eine Einheit auf der Uhr? (für die Web-App)
+    running: running ? { mode: s!.started!.mode, started_at: s!.started!.started_at } : null,
   };
 }
 
@@ -306,6 +309,29 @@ async function sync(w: Who, body: SyncBody) {
     ups: ups == null ? undefined : ups.length ? ups.join("\n") : "Keine Änderungen",
     note: notes.length ? notes.join("\n") : undefined,
   };
+}
+
+/** Web-App: abgeschlossene Einheit (Ereignisse im selben Format wie von der Uhr) auswerten und speichern. */
+async function webFinish(w: Who, body: { events?: WatchEvent[] }) {
+  const ok = (e: WatchEvent) =>
+    e && [e.seq, e.type, e.item, e.set, e.val, e.t].every((v) => Number.isInteger(v));
+  const events = Array.isArray(body.events) ? body.events.filter(ok) : [];
+  const seg = splitLog(events).sessions.find((x) => x.finishedAt != null);
+  if (!seg) throw new HttpError(400, "Einheit ist nicht abgeschlossen");
+  const { s, events: stored } = await loadActive(w.userId);
+  const r = await finishSession(w.userId, s, seg);
+  if (r === null) throw new HttpError(409, "Diese Einheit kennt der Server nicht mehr");
+  if (r !== "empty" && s?.want) await saveActive(w.userId, { ...s, want: undefined }, stored);
+  return { saved: r !== "empty", ups: r === "empty" ? [] : r };
+}
+
+/** Web-App: A/B tauschen (gilt bis eine Einheit abgeschlossen ist). */
+async function setWant(w: Who, body: { type?: string }) {
+  if (body.type !== "A" && body.type !== "B") throw new HttpError(400, "Typ fehlt");
+  await buildToday(w.userId); // legt active_session an, falls es sie noch nicht gibt
+  const { s, events } = await loadActive(w.userId);
+  await saveActive(w.userId, { ...s!, want: body.type }, events);
+  return await todayJson(w.userId);
 }
 
 async function todayJson(userId: string) {
@@ -425,6 +451,8 @@ Deno.serve(async (req) => {
     switch (route) {
       case "GET today": allow(w, "watch", "web"); return json(await todayJson(w.userId));
       case "POST sync": allow(w, "watch"); return json(await sync(w, body));
+      case "POST finish": allow(w, "web"); return json(await webFinish(w, body));
+      case "POST want": allow(w, "web"); return json(await setWant(w, body));
       case "POST log": allow(w, "watch", "web"); return json(await logBoulder(w, body));
       case "GET health/pending": allow(w, "shortcut"); return json(await healthPending(w));
       case "POST health/done": allow(w, "shortcut"); return json(await healthDone(w, body));

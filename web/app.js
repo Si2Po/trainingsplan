@@ -1,5 +1,6 @@
 // Web-App: Anmelden, Navigation (#heute, #verlauf, #uebungen, #einstellungen) und Uhr verbinden.
 import { api, db, msg } from "./lib.js";
+import { flushQueue } from "./run.js";
 import { einstellungen } from "./views/einstellungen.js";
 import { heute } from "./views/heute.js";
 import { uebungen } from "./views/uebungen.js";
@@ -46,7 +47,10 @@ async function show() {
   if (user) {
     $("who").textContent = $("foot-who").textContent = user.email;
     if (fromPebble) $("title").textContent = "Uhr verbinden";
-    else if (changed) route();
+    else if (changed) {
+      flushQueue().catch(() => {}); // offline beendete Einheiten nachreichen
+      route();
+    }
   }
 }
 
