@@ -1,0 +1,12 @@
+# Pebble
+watch/build/
+watch/node_modules/
+watch/.lock-waf*
+# Supabase
+server/supabase/.branches/
+server/supabase/.temp/
+.env
+*.local
+# Editor / System
+.vscode/
+.DS_Store

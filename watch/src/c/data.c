@@ -1,0 +1,375 @@
+#include "data.h"
+
+Plan g_plan;
+Run g_run;
+
+static Event s_ev[MAX_EVENTS];
+static uint16_t s_nev;
+static uint16_t s_next_seq = 1;
+static uint8_t s_plan_raw[PLAN_MAX];
+static uint16_t s_plan_len;
+
+/* ---------- Speicher-Schlüssel ----------
+ * Persistenter Speicher: höchstens 256 Bytes pro Schlüssel, ca. 4 KB gesamt. */
+#define KEY_VERSION 1
+#define KEY_STATE 2
+#define KEY_PLAN_LEN 3
+#define KEY_PLAN 10  // 10 … 18, je 256 Bytes
+#define KEY_EV 30    // 30 … 35, je EV_PER_KEY Ereignisse
+#define CHUNK 256
+#define EV_PER_KEY (CHUNK / sizeof(Event))
+#define STORE_VERSION 1
+
+typedef struct __attribute__((packed)) {
+  uint16_t nev, next_seq;
+  uint32_t hr_sum;
+  uint16_t hr_n;
+  uint8_t hr_max;
+} State;
+
+/* ---------- Plan lesen ---------- */
+
+typedef struct {
+  const uint8_t *b;
+  uint16_t len, o;
+  bool bad;
+} Rd;
+
+static uint8_t rd_u8(Rd *r) {
+  if (r->o >= r->len) { r->bad = true; return 0; }
+  return r->b[r->o++];
+}
+static int16_t rd_i16(Rd *r) {
+  uint16_t lo = rd_u8(r), hi = rd_u8(r);
+  return (int16_t)(lo | (hi << 8));
+}
+static uint32_t rd_u32(Rd *r) {
+  uint32_t v = 0;
+  for (int i = 0; i < 4; i++) v |= (uint32_t)rd_u8(r) << (8 * i);
+  return v;
+}
+static void rd_str(Rd *r, char *dst, size_t cap) {
+  uint8_t n = rd_u8(r);
+  size_t k = 0;
+  for (int i = 0; i < n; i++) {
+    uint8_t c = rd_u8(r);
+    if (k + 1 < cap) dst[k++] = (char)c;
+  }
+  dst[k] = 0;
+}
+
+bool plan_parse(const uint8_t *b, uint16_t len, Plan *p) {
+  Rd r = { b, len, 0, false };
+  memset(p, 0, sizeof(*p));
+  if (rd_u8(&r) != 1) return false;
+  p->pid = rd_u32(&r);
+  p->type = rd_u8(&r);
+  p->week_done = rd_u8(&r);
+  p->week_goal = rd_u8(&r);
+  p->step_q = rd_u8(&r);
+  p->weight = rd_u8(&r);
+  rd_str(&r, p->hint, HINT_LEN);
+  p->nex = rd_u8(&r);
+  if (p->nex > MAX_EX) return false;
+  for (int i = 0; i < p->nex; i++) {
+    ExDef *e = &p->ex[i];
+    uint8_t meta = rd_u8(&r);
+    e->kind = meta & 3;
+    e->per_side = (meta >> 2) & 1;
+    e->load_kind = (meta >> 3) & 3;
+    rd_str(&r, e->name, NAME_LEN);
+    rd_str(&r, e->cue, CUE_LEN);
+  }
+  p->nitems = rd_u8(&r);
+  if (p->nitems > MAX_ITEMS) return false;
+  for (int i = 0; i < p->nitems; i++) {
+    ItemDef *it = &p->items[i];
+    it->ex = rd_u8(&r);
+    it->block = rd_u8(&r);
+    it->flags = rd_u8(&r);
+    it->target = rd_u8(&r);
+    it->nsets = rd_u8(&r);
+    if (it->nsets > MAX_SETS || it->ex >= p->nex) return false;
+    for (int j = 0; j < it->nsets; j++) {
+      SetDef *s = &it->sets[j];
+      s->lo = rd_u8(&r);
+      s->hi = rd_u8(&r);
+      s->max = rd_u8(&r) & 1;
+      s->ex = rd_u8(&r);
+      s->load = rd_i16(&r);
+    }
+    it->nalts = rd_u8(&r);
+    if (it->nalts > MAX_ALTS) return false;
+    for (int j = 0; j < it->nalts; j++) {
+      AltDef *a = &it->alts[j];
+      a->ex = rd_u8(&r);
+      a->lo = rd_u8(&r);
+      a->hi = rd_u8(&r);
+      a->load = rd_i16(&r);
+    }
+  }
+  for (int m = 0; m < MODE_COUNT; m++) {
+    ModeDef *md = &p->modes[m];
+    md->est = rd_u8(&r);
+    md->n = rd_u8(&r);
+    if (md->n > MAX_STEPS) return false;
+    for (int i = 0; i < md->n; i++) {
+      md->steps[i].item = rd_u8(&r);
+      md->steps[i].set = rd_u8(&r);
+      md->steps[i].rest = rd_u8(&r);
+      if (md->steps[i].item >= p->nitems) return false;
+    }
+  }
+  p->ok = !r.bad;
+  return p->ok;
+}
+
+const ModeDef *plan_mode(void) { return &g_plan.modes[g_run.mode]; }
+
+/* ---------- Abgeleitete Werte ---------- */
+
+static const AltDef *cur_alt(int item) {
+  int a = g_run.alt[item];
+  return (a >= 0 && a < g_plan.items[item].nalts) ? &g_plan.items[item].alts[a] : NULL;
+}
+
+const ExDef *set_ex(int item, int set) {
+  const ItemDef *it = &g_plan.items[item];
+  const AltDef *a = cur_alt(item);
+  if (a) return &g_plan.ex[a->ex];
+  uint8_t e = it->sets[set].ex;
+  return &g_plan.ex[e == EX_SAME ? it->ex : e];
+}
+uint8_t set_lo(int item, int set) {
+  const AltDef *a = cur_alt(item);
+  return a ? a->lo : g_plan.items[item].sets[set].lo;
+}
+uint8_t set_hi(int item, int set) {
+  const AltDef *a = cur_alt(item);
+  return a ? a->hi : g_plan.items[item].sets[set].hi;
+}
+bool set_max(int item, int set) {
+  return cur_alt(item) ? false : g_plan.items[item].sets[set].max;
+}
+int16_t set_load(int item, int set) {
+  const AltDef *a = cur_alt(item);
+  int16_t base = a ? a->load : g_plan.items[item].sets[set].load;
+  if (base == LOAD_NONE) return LOAD_NONE;
+  return g_run.load[item] != LOAD_NONE ? g_run.load[item] : base;
+}
+uint8_t item_sets(int item) { return g_plan.items[item].nsets; }
+
+int item_last_set_in_seq(int item) {
+  const ModeDef *md = plan_mode();
+  int last = -1;
+  for (int i = 0; i < md->n; i++)
+    if (md->steps[i].item == item && md->steps[i].set > last) last = md->steps[i].set;
+  return last;
+}
+
+/* ---------- Ereignisse ---------- */
+
+static void ev_save_chunk(int k) {
+  int from = k * EV_PER_KEY;
+  int n = s_nev - from;
+  if (n <= 0) { persist_delete(KEY_EV + k); return; }
+  if (n > (int)EV_PER_KEY) n = EV_PER_KEY;
+  persist_write_data(KEY_EV + k, &s_ev[from], n * sizeof(Event));
+}
+
+static void ev_save_all(void) {
+  for (int k = 0; k * EV_PER_KEY < MAX_EVENTS; k++) ev_save_chunk(k);
+}
+
+/* Platz schaffen: Ohne Verbindung (Schritt 3) werden Ereignisse abgeschlossener
+ * Einheiten verworfen, wenn die Liste voll ist. Ab Schritt 5 werden sie vorher hochgeladen. */
+static void ev_make_room(void) {
+  if (s_nev < MAX_EVENTS) return;
+  int last_start = -1;
+  for (int i = 0; i < s_nev; i++) if (s_ev[i].type == EV_START) last_start = i;
+  if (last_start <= 0) return; // nur die laufende Einheit: nichts verwerfen
+  int cut = last_start;
+  memmove(s_ev, &s_ev[cut], (s_nev - cut) * sizeof(Event));
+  s_nev -= cut;
+  ev_save_all();
+}
+
+bool ev_add(uint8_t type, uint8_t item, uint8_t set, int16_t val) {
+  ev_make_room();
+  if (s_nev >= MAX_EVENTS) return false;
+  Event *e = &s_ev[s_nev++];
+  e->seq = s_next_seq++;
+  e->type = type;
+  e->item = item;
+  e->set = set;
+  e->pad = 0;
+  e->val = val;
+  e->t = (uint32_t)time(NULL);
+  ev_save_chunk((s_nev - 1) / EV_PER_KEY);
+  store_save_state();
+  return true;
+}
+
+uint16_t ev_count(void) { return s_nev; }
+const Event *ev_get(uint16_t i) { return i < s_nev ? &s_ev[i] : NULL; }
+
+/* ---------- Einheit ---------- */
+
+static void run_reset(void) {
+  uint32_t hs = g_run.hr_sum;
+  uint16_t hn = g_run.hr_n;
+  uint8_t hm = g_run.hr_max;
+  memset(&g_run, 0, sizeof(g_run));
+  g_run.hr_sum = hs;
+  g_run.hr_n = hn;
+  g_run.hr_max = hm;
+  for (int i = 0; i < MAX_ITEMS; i++) {
+    for (int j = 0; j < MAX_SETS; j++) g_run.val[i][j] = V_OPEN;
+    g_run.load[i] = LOAD_NONE;
+    g_run.alt[i] = -1;
+    g_run.rir[i] = -1;
+  }
+  g_run.mode = MODE_NORMAL;
+}
+
+static void run_cursor(void) {
+  const ModeDef *md = plan_mode();
+  int i = 0;
+  while (i < md->n && g_run.val[md->steps[i].item][md->steps[i].set] != V_OPEN) i++;
+  g_run.cursor = i;
+}
+
+void run_replay(void) {
+  run_reset();
+  int start = -1;
+  for (int i = 0; i < s_nev; i++) {
+    if (s_ev[i].type == EV_START) start = i;
+    else if (s_ev[i].type == EV_FINISH) start = -1;
+  }
+  if (start < 0 || !g_plan.ok) {
+    g_run.hr_sum = g_run.hr_n = g_run.hr_max = 0;
+    return;
+  }
+  g_run.active = true;
+  g_run.mode = s_ev[start].item < MODE_COUNT ? s_ev[start].item : MODE_NORMAL;
+  g_run.type = s_ev[start].set;
+  g_run.start = (time_t)s_ev[start].t;
+  for (int i = start + 1; i < s_nev; i++) {
+    const Event *e = &s_ev[i];
+    if (e->item >= MAX_ITEMS) continue;
+    switch (e->type) {
+      case EV_SET:  if (e->set < MAX_SETS) g_run.val[e->item][e->set] = e->val; break;
+      case EV_SKIP: if (e->set < MAX_SETS) g_run.val[e->item][e->set] = V_SKIP; break;
+      case EV_RIR:  g_run.rir[e->item] = e->val; break;
+      case EV_LOAD: g_run.load[e->item] = e->val; break;
+      case EV_ALT:  g_run.alt[e->item] = e->val; g_run.load[e->item] = LOAD_NONE; break;
+    }
+  }
+  run_cursor();
+}
+
+void run_start(uint8_t mode) {
+  g_run.hr_sum = g_run.hr_n = g_run.hr_max = 0;
+  ev_add(EV_START, mode, g_plan.type, 0);
+  run_replay();
+}
+
+const Step *run_step(void) {
+  run_cursor();
+  const ModeDef *md = plan_mode();
+  return g_run.cursor < md->n ? &md->steps[g_run.cursor] : NULL;
+}
+
+void run_finish(uint8_t rpe) {
+  if (g_run.hr_n) ev_add(EV_HR, 0, g_run.hr_max, (int16_t)(g_run.hr_sum / g_run.hr_n));
+  ev_add(EV_FINISH, 0, 0, rpe);
+  g_run.hr_sum = g_run.hr_n = g_run.hr_max = 0;
+  run_replay();
+}
+
+/* ---------- Speicher ---------- */
+
+void store_save_state(void) {
+  State st = { s_nev, s_next_seq, g_run.hr_sum, g_run.hr_n, g_run.hr_max };
+  persist_write_data(KEY_STATE, &st, sizeof(st));
+}
+
+bool plan_set(const uint8_t *b, uint16_t len) {
+  if (len > PLAN_MAX) return false;
+  static Plan tmp;
+  if (!plan_parse(b, len, &tmp)) return false;
+  memcpy(s_plan_raw, b, len);
+  s_plan_len = len;
+  for (int k = 0; k * CHUNK < PLAN_MAX; k++) {
+    int n = (int)len - k * CHUNK;
+    if (n <= 0) persist_delete(KEY_PLAN + k);
+    else persist_write_data(KEY_PLAN + k, s_plan_raw + k * CHUNK, n > CHUNK ? CHUNK : n);
+  }
+  persist_write_int(KEY_PLAN_LEN, len);
+  g_plan = tmp;
+  run_replay();
+  return true;
+}
+
+void store_load(void) {
+  if (persist_read_int(KEY_VERSION) != STORE_VERSION) {
+    // Neuer oder alter Speicher: alles verwerfen
+    for (int k = 0; k < 64; k++) persist_delete(k);
+    persist_write_int(KEY_VERSION, STORE_VERSION);
+  }
+  State st = { 0, 1, 0, 0, 0 };
+  if (persist_exists(KEY_STATE)) persist_read_data(KEY_STATE, &st, sizeof(st));
+  s_nev = st.nev > MAX_EVENTS ? 0 : st.nev;
+  s_next_seq = st.next_seq ? st.next_seq : 1;
+  for (int k = 0; k * (int)EV_PER_KEY < s_nev; k++) {
+    int n = s_nev - k * EV_PER_KEY;
+    if (n > (int)EV_PER_KEY) n = EV_PER_KEY;
+    persist_read_data(KEY_EV + k, &s_ev[k * EV_PER_KEY], n * sizeof(Event));
+  }
+  s_plan_len = persist_read_int(KEY_PLAN_LEN);
+  g_plan.ok = false;
+  if (s_plan_len > 0 && s_plan_len <= PLAN_MAX) {
+    for (int k = 0; k * CHUNK < s_plan_len; k++) {
+      int n = s_plan_len - k * CHUNK;
+      persist_read_data(KEY_PLAN + k, s_plan_raw + k * CHUNK, n > CHUNK ? CHUNK : n);
+    }
+    plan_parse(s_plan_raw, s_plan_len, &g_plan);
+  }
+  run_replay();
+  g_run.hr_sum = st.hr_sum;
+  g_run.hr_n = st.hr_n;
+  g_run.hr_max = st.hr_max;
+}
+
+/* ---------- Text-Helfer ---------- */
+
+static const char *BAND_NAMES[] = { "Gelb", "Rot", "Schwarz", "Lila", "Grün" };
+
+void fmt_load(char *buf, size_t n, int16_t load) {
+  if (load == LOAD_NONE) { buf[0] = 0; return; }
+  if (load < 0) {
+    int i = -load - 1;
+    snprintf(buf, n, "Band %s", (i >= 0 && i < 5) ? BAND_NAMES[i] : "?");
+    return;
+  }
+  int whole = load / 100, frac = load % 100;
+  if (frac == 0) snprintf(buf, n, "%d kg", whole);
+  else if (frac % 10 == 0) snprintf(buf, n, "%d,%d kg", whole, frac / 10);
+  else snprintf(buf, n, "%d,%02d kg", whole, frac);
+}
+
+/* Last eine Stufe hoch (dir = 1) oder runter (dir = -1). kg in Schrittweite, Band in der Liste. */
+int16_t load_step(int16_t load, int dir, uint8_t step_q) {
+  if (load == LOAD_NONE) return load;
+  if (load < 0) {
+    int i = -load - 1 + dir;
+    if (i < 0) i = 0;
+    if (i > 4) i = 4;
+    return -(i + 1);
+  }
+  int step = step_q * 25; // step_q = kg × 4 → kg × 100
+  int v = load + dir * step;
+  if (v < 0) v = 0;
+  if (v > 30000) v = 30000;
+  return v;
+}
