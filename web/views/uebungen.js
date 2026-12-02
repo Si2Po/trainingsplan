@@ -1,44 +1,52 @@
-// Übungen mit Anleitung (Texte aus dem Logik-Modul, siehe data.js).
+// Übungen: Kacheln mit Figur, Suche und Filter; Tippen öffnet das Info-Blatt (Texte aus data.js).
 import { EXERCISES, PLANS } from "../data.js";
+import { CATS, figure, showInfo } from "../info.js";
 import { el } from "../lib.js";
 
-const CATS = [
-  ["warm", "Aufwärmen"], ["pull", "Ziehen"], ["push", "Drücken"], ["legs", "Beine & Po"],
-  ["core", "Rumpf"], ["posture", "Haltung"], ["cardio", "Ausdauer"],
-];
-
-// In welcher Einheit kommt eine Übung vor (inkl. Leitern und Alternativen)?
+// In welcher Einheit kommt eine Übung vor (inkl. Leitern)?
 const LADDER = { pullup: ["z_pullup", "z_band_pull"], core: ["c_knee", "c_leg"], plank: ["c_plank", "c_side"], hang: ["z_hang"] };
 function units(id) {
-  const u = [];
-  for (const [t, plan] of Object.entries(PLANS)) {
-    if (plan.some((e) => e.ex === id || (e.ladder && LADDER[e.ladder].includes(id)))) u.push(t);
-  }
-  return u;
+  return Object.entries(PLANS)
+    .filter(([, plan]) => plan.some((e) => e.ex === id || (e.ladder && LADDER[e.ladder].includes(id))))
+    .map(([t]) => t);
 }
 
-function exercise(e) {
-  const u = units(e.id);
-  const tags = [u.length ? `Einheit ${u.join(" + ")}` : "Alternative", e.equipment && e.equipment !== "—" ? e.equipment : null]
-    .filter(Boolean).join(" · ");
-  const yt = `https://www.youtube.com/results?search_query=${encodeURIComponent(`${e.name} Übung richtig ausführen`)}`;
-  return el("details", { class: "card ex" },
-    el("summary", {}, el("b", {}, e.name), el("br"), el("span", { class: "muted small" }, tags)),
-    e.muscles ? el("p", { class: "muted" }, `Muskeln: ${e.muscles}`) : null,
-    e.wrist ? el("p", { class: "hint" }, `Handgelenk: ${e.wrist}`) : null,
-    e.steps?.length ? [el("h3", {}, "So geht's"), el("ol", {}, e.steps.map((s) => el("li", {}, s)))] : null,
-    e.mistakes?.length ? [el("h3", {}, "Typische Fehler"), el("ul", {}, e.mistakes.map((s) => el("li", {}, s)))] : null,
-    e.easier ? el("p", {}, el("b", {}, "Leichter: "), e.easier) : null,
-    e.harder ? el("p", {}, el("b", {}, "Schwerer: "), e.harder) : null,
-    e.note ? el("p", { class: "muted" }, e.note) : null,
-    el("p", {}, el("a", { href: yt, target: "_blank", rel: "noopener" }, "Videos auf YouTube suchen")),
-  );
-}
+let cat = "alle";
+let q = "";
 
 export function uebungen(root) {
-  for (const [cat, title] of CATS) {
-    const list = EXERCISES.filter((e) => e.category === cat);
-    if (!list.length) continue;
-    root.append(el("h2", { class: "section" }, title), list.map(exercise));
+  const grid = el("div", { class: "lib" });
+  const filters = el("div", { class: "filters" });
+  const search = el("input", {
+    class: "search", type: "search", placeholder: "Suchen, z. B. Rücken, Band, Tower …", value: q,
+    oninput: () => { q = search.value; draw(); },
+  });
+
+  function draw() {
+    filters.replaceChildren(...[["alle", "Alle"], ...Object.entries(CATS)].map(([k, n]) =>
+      el("button", { type: "button", class: cat === k ? "on" : null, onclick: () => { cat = k; draw(); } }, n)
+    ));
+    const s = q.trim().toLowerCase();
+    const list = EXERCISES.filter((e) =>
+      (cat === "alle" || e.category === cat) &&
+      (!s || `${e.name} ${e.muscles ?? ""} ${e.equipment ?? ""}`.toLowerCase().includes(s))
+    );
+    grid.replaceChildren(...list.map((e) => {
+      const u = units(e.id);
+      return el("button", { type: "button", onclick: () => showInfo(e.id) },
+        figure(e.id, "thumb"),
+        el("b", {}, e.name),
+        e.muscles ? el("span", { class: "muted" }, e.muscles) : null,
+        el("span", { class: "muted" }, [
+          u.length ? `Einheit ${u.join(" + ")}` : "Alternative",
+          e.equipment && e.equipment !== "—" ? e.equipment : null,
+          e.wrist ? "Handgelenk-Hinweis" : null,
+        ].filter(Boolean).join(" · ")),
+      );
+    }));
+    if (!list.length) grid.append(el("p", { class: "muted" }, "Nichts gefunden."));
   }
+
+  root.append(search, filters, grid);
+  draw();
 }

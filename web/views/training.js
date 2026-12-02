@@ -4,6 +4,8 @@ import { EX } from "../data.js";
 import { el, fmtLoad } from "../lib.js";
 import { addEvent, decodeLoad, dropRun, encodeLoad, EV, finishRun, plan, state } from "../run.js";
 import { BANDS } from "../data.js";
+import { TYPES } from "./heute.js";
+import { figure, showInfo } from "../info.js";
 
 const BLOCK = { warm: "Aufwärmen", main: "Hauptteil", posture: "Haltung", extra: "Extra", cardio: "Walking Pad" };
 const MODE = { kurz: "Kurz", normal: "Normal", lang: "Lang" };
@@ -36,7 +38,16 @@ async function keepAwake(on) {
 
 const clock = (sec) => `${Math.floor(Math.max(0, sec) / 60)}:${String(Math.max(0, sec) % 60).padStart(2, "0")}`;
 
-export function training(root, r, onDone) {
+const CHECK = () => {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24");
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("d", "M5 12l5 5 9-10");
+  s.append(p);
+  return s;
+};
+
+export function training(root, top, r, onDone) {
   const { seq, n } = plan(r);
   const items = r.preload.items;
   let st = state(r);
@@ -45,11 +56,24 @@ export function training(root, r, onDone) {
   let rest = null; // { end, next }
   let timer = null; // Zeitübung: { i, j, end, start, phase, max }
 
-  // Feste Leisten (bleiben beim Neuzeichnen stehen)
-  const live = el("div", { class: "live" });
-  const restBar = el("div", { class: "restbar", hidden: true });
+  // Kopfband (Einheit, Zeit, Sätze) und Pausenleiste bleiben beim Neuzeichnen stehen
+  const total = n.reduce((a, b) => a + b, 0);
+  const since = el("span");
+  const doneN = el("span");
+  const bar = el("i");
+  const live = el("div", {},
+    el("div", { class: "wrap live" },
+      el("div", {}, el("div", { class: "lbl" }, `${MODE[r.mode]} · `, since),
+        el("h1", { style: `color:${TYPES[r.type][1]}` }, TYPES[r.type][0])),
+      el("div", { style: "text-align:right" }, el("div", { class: "big", style: "font-size:52px" }, doneN, el("small", {}, ` / ${total}`)),
+        el("div", { class: "lbl" }, "Sätze"))),
+    el("div", { class: "wrap", style: "padding-bottom:16px" }, el("div", { class: "prog" }, bar)));
+  top.replaceChildren(live);
+  const restBar = el("div", { class: "rest wrap", hidden: true });
   const body = el("div");
-  root.replaceChildren(live, body, restBar);
+  root.replaceChildren(
+    el("p", { class: "note", style: "margin-top:0" }, "Zahl eintragen, dann abhaken. Daran richtet sich das nächste Training aus."),
+    body, restBar);
   keepAwake(true);
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && keepAwake(true));
 
@@ -128,16 +152,16 @@ export function training(root, r, onDone) {
       },
     }, d > 0 ? "+" : "−");
     const d = ex.kind === "time" ? 5 : 1;
-    const label = [`Satz ${j + 1}`];
-    if (items[i].sets[j]?.max && items[i].ladder === "pullup") label.push("frei");
+    const label = [];
+    if (items[i].sets[j]?.max && items[i].ladder === "pullup") label.push("frei, so viele wie möglich");
     else if (items[i].sets[j]?.ex === "z_band_pull" && st.alt[i] < 0) label.push("mit Band");
-    if (ex.perSide) label.push("pro Seite");
+    if (v === null) label.push("ausgelassen");
 
     let timerBtn = null;
     if (ex.kind === "time" && !done) {
       const running = timer && timer.i === i && timer.j === j;
       timerBtn = el("button", {
-        class: "secondary pm wide", type: "button",
+        class: `secondary small-btn timer${running ? " on" : ""}`, type: "button",
         onclick: () => {
           if (running) { // früher stoppen
             const secs = timer.max
@@ -155,17 +179,20 @@ export function training(root, r, onDone) {
       timerBtn.dataset.timer = `${i}.${j}`;
     }
 
-    return el("div", { class: `set${done ? " done" : v === null ? " skipped" : ""}` },
-      el("span", { class: "setlbl" }, label.join(" · "), v === null ? el("span", { class: "muted" }, " – ausgelassen") : null),
-      el("div", { class: "setctl" },
-        step(-d), input, step(d), el("span", { class: "muted unit" }, unit),
+    return el("div", { class: `setw${v === null ? " skipped" : ""}` },
+      label.length ? el("div", { class: "setlbl" }, label.join(" · ")) : null,
+      el("div", { class: "set" },
+        el("span", { class: "n" }, String(j + 1)),
+        step(-d),
+        el("div", { class: "fld" }, input, el("span", {}, unit)),
+        step(d),
         el("button", {
           class: `chk${done ? " on" : ""}`, type: "button", "aria-label": `Satz ${j + 1} erledigt`,
           onclick: () => {
             if (done) { emit(EV.SKIP, i, j, 0); draw(); }
             else tick(i, j, Math.max(0, Math.round(Number(input.value) || 0)));
           },
-        }, "✓"),
+        }, CHECK()),
       ),
       timerBtn,
     );
@@ -176,11 +203,11 @@ export function training(root, r, onDone) {
     if (l == null) return null;
     const set = (x) => { emit(EV.LOAD, i, 0, encodeLoad(x)); draw(); };
     if (typeof l === "string") {
-      return el("div", { class: "loadrow" }, el("span", {}, "Band"),
+      return el("div", { class: "loadrow" }, el("span", { class: "muted small" }, "Band"),
         el("select", { onchange: (e) => set(e.target.value) }, BANDS.map((b) => el("option", { value: b, selected: b === l }, b))));
     }
     const stp = r.step || 2;
-    return el("div", { class: "loadrow" }, el("span", {}, "Gewicht"),
+    return el("div", { class: "loadrow" }, el("span", { class: "muted small" }, "Gewicht"),
       el("button", { class: "pm", type: "button", onclick: () => set(Math.max(0, Math.round((l - stp) * 100) / 100)) }, "−"),
       el("b", { class: "loadval" }, fmtLoad(l)),
       el("button", { class: "pm", type: "button", onclick: () => set(Math.round((l + stp) * 100) / 100) }, "+"));
@@ -197,24 +224,23 @@ export function training(root, r, onDone) {
     const allDone = st.val[i].slice(0, n[i]).every((v) => v !== undefined);
     const askRir = it.progress && ex.kind === "reps" && st.val[i][n[i] - 1] != null;
 
-    return el("div", { class: `card exc${allDone ? " alldone" : ""}` },
-      el("div", { class: "exhead" },
-        el("div", {}, el("b", {}, ex.name ?? ex.short), el("br"), el("span", { class: "muted small" }, `${n[i]} × ${tgt}${it.optional ? " · freiwillig" : ""}`)),
-      ),
-      el("p", { class: "cue muted small" }, ex.cue),
+    return el("div", { class: `ex${allDone ? " done" : ""}` },
+      el("div", { class: "exh" },
+        el("button", { class: "mini", type: "button", "aria-label": `Anleitung ${ex.name}`, onclick: () => showInfo(exId) }, figure(exId)),
+        el("div", {},
+          el("h3", {}, el("button", { class: "link", type: "button", onclick: () => showInfo(exId) }, ex.name ?? ex.short)),
+          el("div", { class: "tgt" }, `${n[i]} × ${tgt}${ex.perSide ? " je Seite" : ""}${it.optional ? " · freiwillig" : ""}`))),
+      el("div", { class: "hint" }, ex.cue),
       loadRow(i),
       Array.from({ length: n[i] }, (_, j) => setRow(i, j)),
-      askRir ? el("div", { class: "rir" }, el("span", {}, "Wie viele wären noch gegangen?"),
-        el("div", { class: "segs" }, RIR.map(([v, label]) => el("button", {
-          class: `seg${st.rir[i] === v ? " on" : ""}`, type: "button",
+      askRir ? el("div", { class: "rir" }, el("span", { class: "small" }, "Wie viele wären noch gegangen?"),
+        el("div", { class: "seg" }, RIR.map(([v, label]) => el("button", {
+          class: st.rir[i] === v ? "on" : null, type: "button",
           onclick: () => { emit(EV.RIR, i, 0, v); draw(); },
         }, label)))) : null,
-      el("details", { class: "howto" },
-        el("summary", { class: "muted small" }, "Anleitung · Alternative"),
-        ex.steps ? el("ol", {}, ex.steps.map((x) => el("li", {}, x))) : null,
-        ex.wrist ? el("p", { class: "hint" }, ex.wrist) : null,
-        it.alts.length ? el("div", {},
-          el("label", {}, "Tut weh? Stattdessen:"),
+      el("div", { class: "exbar" },
+        el("button", { class: "secondary small-btn", type: "button", onclick: () => showInfo(exId) }, "Anleitung"),
+        it.alts.length ? el("label", { class: "swap" }, "Tauschen",
           el("select", {
             onchange: (e) => { emit(EV.ALT, i, 0, Number(e.target.value)); draw(); },
           }, [[-1, `${EX[it.ex].short} (geplant)`], ...it.alts.map((a, k) => [k, EX[a.ex].short])].map(([v, label]) =>
@@ -243,16 +269,17 @@ export function training(root, r, onDone) {
         }
       },
     }, "Einheit beenden");
+    btn.className = "acc wide";
     return el("div", { class: "card" },
       el("h2", {}, "Fertig?"),
-      el("label", {}, "Anstrengung"),
-      el("div", { class: "segs" }, [1, 2, 3, 4, 5].map((v) => el("button", {
-        class: `seg${rpe === v ? " on" : ""}`, type: "button", onclick: () => { rpe = v; draw(); },
+      el("div", { class: "small", style: "margin-bottom:6px" }, "Wie anstrengend war's? ",
+        el("span", { class: "muted" }, ["sehr leicht", "leicht", "mittel", "schwer", "sehr schwer"][rpe - 1])),
+      el("div", { class: "rate" }, [1, 2, 3, 4, 5].map((v) => el("button", {
+        class: rpe === v ? "on" : null, type: "button", onclick: () => { rpe = v; draw(); },
       }, String(v)))),
-      el("p", { class: "muted small" }, ["sehr leicht", "leicht", "mittel", "schwer", "sehr schwer"][rpe - 1]),
       btn, out,
       el("button", {
-        class: "secondary", type: "button",
+        class: "secondary small-btn center", type: "button",
         onclick: () => {
           if (!confirm("Einheit verwerfen? Nichts davon wird gespeichert.")) return;
           dropRun(); keepAwake(false); clearInterval(loop); onDone();
@@ -262,14 +289,16 @@ export function training(root, r, onDone) {
   }
 
   function showResult(res) {
-    live.hidden = restBar.hidden = true;
+    top.replaceChildren();
+    restBar.hidden = true;
     let content;
     if (res.queued) content = el("p", {}, "Keine Verbindung. Die Einheit ist auf diesem Gerät gespeichert und wird beim nächsten Öffnen übertragen.");
     else if (!res.saved) content = el("p", {}, "Kein Satz geschafft – die Einheit wurde verworfen und zählt nicht.");
     else content = [el("p", {}, "Gut gemacht!"), el("h3", {}, "Fürs nächste Mal"),
-      res.ups.length ? el("ul", {}, res.ups.map((u) => el("li", {}, u))) : el("p", { class: "muted" }, "Keine Änderungen")];
-    body.replaceChildren(el("div", { class: "card" }, el("h2", {}, res.queued ? "Gespeichert (offline)" : "Gespeichert"), content,
-      el("button", { type: "button", onclick: onDone }, "Fertig")));
+      res.ups.length ? el("ul", { class: "ups" }, res.ups.map((u) => el("li", { class: /leichter|mehr Hilfe|wieder mit Band/.test(u) ? "dn" : null }, u)))
+        : el("p", { class: "muted" }, "Alles bleibt gleich – weiter so.")];
+    root.replaceChildren(el("div", { class: "card" }, el("h2", {}, res.queued ? "Gespeichert (offline)" : "Gespeichert"), content,
+      el("button", { class: "acc wide", type: "button", onclick: onDone }, "Fertig")));
   }
 
   function draw() {
@@ -280,7 +309,7 @@ export function training(root, r, onDone) {
       if (items[i].block !== block) {
         block = items[i].block;
         const pair = block === "main" ? " · Paare im Wechsel" : "";
-        kids.push(el("h2", { class: "section" }, BLOCK[block] + pair));
+        kids.push(el("div", { class: "blk big-blk" }, BLOCK[block] + pair));
       }
       kids.push(itemCard(i));
     }
@@ -295,7 +324,10 @@ export function training(root, r, onDone) {
   function update() {
     if (!live.isConnected) { clearInterval(loop); keepAwake(false); return; } // anderer Bereich gewählt
     const started = r.events[0].t * 1000;
-    live.textContent = `${r.type} · ${MODE[r.mode]} · ${clock(Math.round((Date.now() - started) / 1000))} · ${doneCount()} Sätze`;
+    since.textContent = `seit ${clock(Math.round((Date.now() - started) / 1000))}`;
+    const dc = doneCount();
+    doneN.textContent = String(dc);
+    bar.style.width = `${total ? Math.round((dc / total) * 100) : 0}%`;
 
     if (rest) {
       const left = Math.ceil((rest.end - Date.now()) / 1000);
@@ -304,13 +336,15 @@ export function training(root, r, onDone) {
       else {
         const nx = rest.next;
         restBar.hidden = false;
-        restBar.replaceChildren(
-          el("button", { class: "pm", type: "button", onclick: () => { rest.end -= 15000; update(); } }, "−15"),
-          el("div", { class: "resttxt" }, el("b", {}, clock(left)), el("br"),
-            el("span", { class: "small" }, `Danach: ${EX[exOf(nx.item, nx.set)].short}, Satz ${nx.set + 1}`)),
-          el("button", { class: "pm", type: "button", onclick: () => { rest.end += 15000; update(); } }, "+15"),
-          el("button", { class: "pm", type: "button", onclick: () => { rest = null; update(); } }, "Weiter"),
-        );
+        const dur = rest.dur ??= left;
+        restBar.replaceChildren(el("div", { class: "in" },
+          el("div", { class: "t" }, clock(left)),
+          el("div", { class: "grow" }, "Pause · danach ", el("b", {}, EX[exOf(nx.item, nx.set)].short), `, Satz ${nx.set + 1}`),
+          el("button", { type: "button", onclick: () => { rest.end -= 15000; update(); } }, "−15"),
+          el("button", { type: "button", onclick: () => { rest.end += 15000; rest.dur += 15; update(); } }, "+15"),
+          el("button", { type: "button", onclick: () => { rest = null; update(); } }, "Weiter"),
+          el("i", { class: "bar", style: `width:${Math.max(0, Math.min(100, (left / dur) * 100))}%` }),
+        ));
       }
     }
     if (!rest) restBar.hidden = true;

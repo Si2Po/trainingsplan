@@ -9,7 +9,7 @@ Persönliche Trainings-App: Die **Pebble Time 2 ist das Hauptgerät**, Web/Handy
 - `watch/` – Pebble-Watchapp in C (Plattform `emery`), PebbleKit JS nur als Bote.
 - `web/` – HTML/CSS/JS ohne Build, GitHub Pages. Ist zugleich die Einstellungsseite der Pebble-App (`?pebble=1`, gibt den Geräte-Schlüssel per `pebblejs://close#` zurück).
   `web/data.js` ist aus dem Logik-Modul erzeugt (`cd server && node scripts/web_data.mjs`) – Übungstexte nur in `exercises.ts` pflegen.
-- `alt/prototype-v2.html` – alter Prototyp, nur noch Textquelle für Übungsanleitungen.
+- `alt/prototype-v2.html` – erster Prototyp. Vorbild für Aussehen der Web-App (Kopfband, Griffe, Schrift) und Quelle der Figuren (`web/fig.js`).
 
 ## Logik-Modul (`server/supabase/functions/_shared/logic/`)
 - `types.ts` Typen · `exercises.ts` Übungsbibliothek · `plan.ts` Pläne A/B, Zeitstufen, Leitern, Pausen (alles als Daten) · `logic.ts` Funktionen · `logic_test.ts` Tests.

@@ -3,30 +3,38 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#1f7a3a">
-  <title>Training</title>
+  <meta name="theme-color" content="#16171b">
+  <title>Mein Trainingsplan</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header id="top" hidden>
-  <nav>
-    <a href="#heute">Heute</a>
-    <a href="#verlauf">Verlauf</a>
-    <a href="#uebungen">Übungen</a>
-    <a href="#einstellungen">Einstellungen</a>
-  </nav>
+<header>
+  <div class="wrap top">
+    <div class="brand"><i></i>Mein Trainingsplan</div>
+    <nav class="tabs" id="top" hidden>
+      <a href="#heute"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9H3z"/><path d="M9 20v-6h6v6"/></svg>Heute</a>
+      <a href="#verlauf"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg>Verlauf</a>
+      <a href="#uebungen"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h10"/></svg>Übungen</a>
+      <a href="#einstellungen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Plan</a>
+    </nav>
+  </div>
+  <div id="hero"></div>
 </header>
-<main>
-  <h1 id="title">Training</h1>
+<main class="wrap">
+  <h2 id="title" hidden></h2>
 
   <!-- Anmelden -->
   <section id="login" class="card" hidden>
+    <h2>Anmelden</h2>
     <form id="login-form">
       <label for="email">E-Mail</label>
       <input id="email" type="email" autocomplete="username" required>
       <label for="password">Passwort</label>
       <input id="password" type="password" autocomplete="current-password" minlength="8" required>
-      <button type="submit">Anmelden</button>
+      <button type="submit" class="acc">Anmelden</button>
       <button type="button" id="signup" class="secondary">Konto anlegen</button>
       <div id="login-msg" class="msg"></div>
     </form>
@@ -34,9 +42,10 @@
 
   <!-- Uhr verbinden (Aufruf aus der Pebble-App) -->
   <section id="pebble" class="card" hidden>
+    <h2>Uhr verbinden</h2>
     <p>Angemeldet als <b id="who"></b></p>
-    <p>Verbindet die Uhr mit deinem Konto. Die Uhr bekommt einen eigenen Schlüssel, dein Passwort bleibt hier.</p>
-    <button id="connect">Uhr verbinden</button>
+    <p class="muted">Die Uhr bekommt einen eigenen Schlüssel, dein Passwort bleibt hier.</p>
+    <button id="connect" class="acc">Uhr verbinden</button>
     <div id="pebble-msg" class="msg"></div>
     <button id="pebble-logout" class="secondary">Anderes Konto</button>
   </section>

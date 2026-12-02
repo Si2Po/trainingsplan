@@ -12,10 +12,10 @@ const params = new URLSearchParams(location.search);
 const fromPebble = params.has("pebble") || params.has("return_to");
 
 const VIEWS = {
-  heute: ["Heute", heute],
+  heute: [null, heute],
   verlauf: ["Verlauf", verlauf],
   uebungen: ["Übungen", uebungen],
-  einstellungen: ["Einstellungen", einstellungen],
+  einstellungen: ["Plan & Einstellungen", einstellungen],
 };
 
 let user = null;
@@ -24,12 +24,14 @@ async function route() {
   if (!user || fromPebble) return;
   const name = location.hash.slice(1) in VIEWS ? location.hash.slice(1) : "heute";
   const [title, render] = VIEWS[name];
-  $("title").textContent = title;
+  $("title").textContent = title ?? "";
+  $("title").hidden = !title;
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.hash === `#${name}`));
   const view = $("view");
   view.replaceChildren();
+  $("hero").replaceChildren(); // dunkles Kopfband: nur „Heute“ und Training füllen es
   try {
-    await render(view);
+    await render(view, $("hero"));
   } catch (e) {
     view.replaceChildren();
     view.append(Object.assign(document.createElement("p"), { className: "msg err", textContent: e.message }));
@@ -43,11 +45,13 @@ async function show() {
   $("login").hidden = !!user;
   $("pebble").hidden = !(user && fromPebble);
   $("top").hidden = $("view").hidden = $("foot").hidden = !user || fromPebble;
-  if (!user) $("title").textContent = "Training";
+  if (!user || fromPebble) {
+    $("title").hidden = true;
+    $("hero").replaceChildren();
+  }
   if (user) {
     $("who").textContent = $("foot-who").textContent = user.email;
-    if (fromPebble) $("title").textContent = "Uhr verbinden";
-    else if (changed) {
+    if (!fromPebble && changed) {
       flushQueue().catch(() => {}); // offline beendete Einheiten nachreichen
       route();
     }
