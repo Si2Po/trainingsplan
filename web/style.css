@@ -244,3 +244,40 @@ input[type="date"] { line-height: 44px; padding-top: 0; padding-bottom: 0; }
 @media (display-mode: standalone) { .top { padding-top: calc(36px + env(safe-area-inset-top, 0px)); } }
 .sticky .msg:empty { display: none; }
 .sticky .msg { margin: 6px 0 0; text-align: center; }
+
+/* Training: großer Bereich oben (aktueller Satz, Pause, Frage) */
+.focus { background: var(--panel); border: 2px solid var(--ink); border-radius: 18px; padding: 16px; margin-bottom: 10px; min-height: calc(100svh - 300px); display: flex; flex-direction: column; gap: 6px; }
+.focus .card { background: var(--bg); margin: 8px 0 0; }
+.focus h2 { font-size: 30px; margin: 0; }
+.fx-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; font-size: 13px; font-weight: 700; color: var(--mut); text-transform: uppercase; letter-spacing: .04em; }
+.pairtag { text-transform: none; letter-spacing: 0; background: var(--hd); color: var(--hdi); border-radius: 999px; padding: 2px 10px; font-weight: 600; }
+.pairtag::before { content: "⇄ "; color: var(--BO); }
+.fhead { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.fsub { font-size: 15px; color: var(--mut); margin-top: 4px; }
+button.finfo { flex: none; width: 44px; min-height: 44px !important; height: 44px; padding: 0 !important; border-radius: 50% !important; background: var(--bg) !important; color: var(--ink) !important; border: 2px solid var(--line) !important; font: italic 800 20px/1 Georgia, serif !important; }
+.fval { display: grid; grid-template-columns: 64px minmax(0, 1fr) 64px; align-items: center; gap: 10px; text-align: center; margin: 8px 0; }
+.fval > div:only-child { grid-column: 1 / -1; }
+.fval button.pm { height: 64px; min-height: 64px; padding: 0 !important; border-radius: 16px !important; background: var(--bg) !important; color: var(--ink) !important; border: 1px solid var(--line) !important; font-size: 30px; }
+.fnum { font-stretch: 70%; font-weight: 800; font-size: clamp(72px, 22vw, 120px); line-height: .95; font-variant-numeric: tabular-nums; }
+.funit { font-size: 15px; color: var(--mut); font-weight: 600; }
+button.fgo { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 60px; font-size: 20px; margin-top: 6px; }
+button.fgo svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 3; }
+.fbtns { justify-content: center; }
+.fnext { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 6px; }
+.fnext h3 { font-size: 24px; }
+.fnext .rack { margin-top: 10px; }
+.frir { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.frir button { min-height: 72px; font-size: 26px; }
+.fmore { margin-top: auto; padding-top: 10px; text-align: center; font-size: 13px; color: var(--mut); }
+.ovh { margin-top: 26px; }
+.ex.now { border: 2px solid var(--A); }
+.pair { font-size: 13px; color: var(--mut); margin-top: 2px; }
+.pair::before { content: "⇄ "; color: var(--A); }
+.needs { list-style: none; padding: 0; margin: 0; }
+.needs li { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.needs li:last-child { border-bottom: 0; }
+.needs b { font-stretch: 78%; font-weight: 800; font-size: 18px; margin-right: 6px; }
+.band { display: inline-block; border-radius: 999px; padding: 1px 10px; margin: 0 4px 0 0; font-size: 14px; font-weight: 700; border: 1px solid var(--line); }
+.band::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: var(--c); border: 1px solid #0003; }
+.b-0 { --c: #f5d000; } .b-1 { --c: #e0322b; } .b-2 { --c: #222; } .b-3 { --c: #8b4fd8; } .b-4 { --c: #2aa84a; }
+.focus .exbar .swap { flex: 1 1 100%; }

@@ -223,7 +223,7 @@ function page(t) {
       t.hint ? el("div", { class: "hint", style: "margin-top:14px" }, t.hint) : null,
       el("div", { class: "row", style: "margin:16px 0 6px" }, el("span", { class: "small muted" }, "Zeit heute"), el("div", { class: "seg" }, modeBtns)),
       list,
-      el("button", { class: "acc wide", type: "button", onclick: () => { startRun(t, mode); redraw(); } }, "Training starten"),
+      el("button", { class: "acc wide", type: "button", onclick: () => { startRun(t, mode, true); redraw(); } }, "Training starten"),
       el("p", { class: "note", style: "text-align:center;margin:10px 0 0" }, "Uhr und Handy laufen gemeinsam: Sätze kannst du auf beiden abhaken."),
     ),
     boulderCard(),

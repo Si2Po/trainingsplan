@@ -20,6 +20,7 @@ export function getRun() {
   r.started ??= r.events[0]?.t ?? now();
   r.sent ??= 0;
   r.remote ??= [];
+  r.prep ??= false;
   return r;
 }
 const saveRun = (r) => localStorage.setItem(KEY, JSON.stringify(r));
@@ -35,12 +36,13 @@ export function decodeLoad(v) {
   return v < 0 ? BANDS[-v - 1] : v / 100;
 }
 
-/** Neue Einheit aus der Vorab-Einheit von `GET today`. */
-export function startRun(today, mode) {
+/** Neue Einheit aus der Vorab-Einheit von `GET today`. prep = erst vorbereiten (Gewichte, Tauschen), noch nicht losgelegt. */
+export function startRun(today, mode, prep = false) {
   const r = {
     pid: today.pid, type: today.type, mode, step: today.step ?? 2, db: today.db ?? null,
     preload: today.preload, seq: 1, events: [], started: now(), id: Math.random().toString(36).slice(2),
     sent: 0, remote: [], watch: false, // gemeinsame Einheit: bestätigt bis seq, Ereignisse der Uhr, Uhr dabei?
+    prep,
   };
   r.events.push({ seq: r.seq++, type: EV.START, item: MODES.indexOf(mode), set: today.type === "A" ? 0 : 1, val: today.pid, t: r.started });
   saveRun(r);
@@ -54,6 +56,15 @@ export function joinRun(today) {
   r.started = r.events[0].t = started_at;
   saveRun(r);
   return r;
+}
+
+/** Aus der Vorbereitung loslegen: Startzeit = jetzt (auch für Änderungen aus der Vorbereitung). */
+export function beginRun(r) {
+  const t = now();
+  r.prep = false;
+  r.started = t;
+  for (const e of r.events) e.t = t;
+  saveRun(r);
 }
 
 export function addEvent(r, type, item = 0, set = 0, val = 0) {
