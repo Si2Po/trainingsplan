@@ -1,5 +1,5 @@
 // Web-App: Anmelden, Navigation (#heute, #uebungen, #einstellungen; der Verlauf steckt im Kalender auf „Heute“) und Uhr verbinden.
-import { api, db, msg } from "./lib.js";
+import { api, db, dropCache, msg } from "./lib.js";
 import { flushQueue } from "./run.js";
 import { einstellungen } from "./views/einstellungen.js";
 import { heute } from "./views/heute.js";
@@ -93,6 +93,7 @@ $("connect").addEventListener("click", async () => {
 
 const logout = async (e) => {
   e?.preventDefault();
+  dropCache(); // Daten des alten Kontos nicht auf dem Gerät lassen
   await db.auth.signOut();
 };
 $("logout").addEventListener("click", logout);
@@ -101,3 +102,6 @@ $("pebble-logout").addEventListener("click", logout);
 window.addEventListener("hashchange", route);
 db.auth.onAuthStateChange(() => setTimeout(show));
 show();
+
+// App auf dem Gerät ablegen (offline starten, Home-Bildschirm)
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

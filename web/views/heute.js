@@ -1,7 +1,7 @@
-// Heute: Kopfband mit Woche und Monatskalender (Tippen zeigt das Training), nächste Einheit (A/B tauschen), Zeitstufe,
+// Heute: Kopfband mit Wochenstand und Monatskalender (Tippen zeigt das Training), nächste Einheit (A/B tauschen), Zeitstufe,
 // Übungsliste, Training starten, Bouldern eintragen.
 import { EX, PLANS } from "../data.js";
-import { api, berlinDay, el, exShort, fmtLoad, msg } from "../lib.js";
+import { api, berlinDay, cachedApi, dropCache, el, exShort, fmtLoad, msg } from "../lib.js";
 import { flushQueue, getRun, queued, startRun } from "../run.js";
 import { infoLink } from "../info.js";
 import { training } from "./training.js";
@@ -44,90 +44,103 @@ function itemLine(it, n) {
 }
 
 const addD = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const dayOf = (s) => new Date(`${s}T12:00:00`);
 
-/** Dunkles Kopfband: links die Woche groß, rechts der Monat als Kalender (blätterbar).
- *  Tage mit Training sind farbige Griffe; Tippen öffnet die Details mit „Löschen“. */
+/** Nach einer Änderung (gelöscht, eingetragen, getauscht): Gespeichertes verwerfen und neu zeichnen. */
+let redraw = () => {};
+const changed = () => { dropCache("history"); dropCache("today"); redraw(); };
+
+// ---------- Kopfband: Wochenstand und Monatskalender ----------
 let shown = null; // angezeigter Monat: Date am 1.
 
-function hero(t, sessions, reload) {
+/** Monatskalender: ganze Wochen Mo–So, Tage aus dem Nachbarmonat blass. Tage mit Training sind
+ *  farbige Griffe; Tippen öffnet die Details (mit „Löschen“). Lädt nur den gezeigten Zeitraum. */
+function calendar() {
+  const box = el("div");
   const todayKey = berlinDay();
-  const now = new Date(`${todayKey}T12:00:00`);
-  const mon = addD(now, -((now.getDay() + 6) % 7));
-  const byDay = {};
-  for (const s of sessions) (byDay[s.day] ??= []).push(s);
-  const col = (k) => {
-    const ts = (byDay[k] ?? []).map((s) => s.type);
-    return TYPES[["A", "B", "BO"].find((x) => ts.includes(x))]?.[1] ?? null;
-  };
-  const open = (k) => byDay[k] && showDay(k, byDay[k], reload);
-
-  /** Ein Tag: Kürzel/Zahl, Griff in Trainingsfarbe, tippbar wenn es ein Training gab. */
-  const day = (d, cls, label) => {
-    const k = berlinDay(d);
-    const c = col(k);
-    const n = byDay[k]?.length ?? 0;
-    return el(n ? "button" : "div", {
-      type: n ? "button" : null,
-      class: [cls, k === todayKey ? "today" : null, d > now ? "fut" : null, n ? "has" : null].filter(Boolean).join(" "),
-      "aria-label": n ? `${d.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" })}: ${n} Training${n > 1 ? "s" : ""}` : null,
-      onclick: n ? () => open(k) : null,
-    }, label, el("span", { style: c ? `background:${c}` : null }, n > 1 ? String(n) : ""));
-  };
-
-  const week = WD.map((n, i) => {
-    const d = addD(mon, i);
-    return day(d, "wd", [el("small", {}, n), String(d.getDate())]);
-  });
-
+  const now = dayOf(todayKey);
   shown ??= new Date(now.getFullYear(), now.getMonth(), 1, 12);
-  const cal = el("div");
-  function drawMonth() {
-    const first = shown;
-    const lead = (first.getDay() + 6) % 7;
-    const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-    const isNow = first.getFullYear() === now.getFullYear() && first.getMonth() === now.getMonth();
-    const count = sessions.filter((s) => s.day.startsWith(berlinDay(first).slice(0, 7))).length;
-    const nav = (dm) => () => { shown = new Date(first.getFullYear(), first.getMonth() + dm, 1, 12); drawMonth(); };
-    cal.replaceChildren(
+
+  function draw(first, sessions) {
+    const start = addD(first, -((first.getDay() + 6) % 7));
+    const last = new Date(first.getFullYear(), first.getMonth() + 1, 0, 12);
+    const end = addD(last, 6 - ((last.getDay() + 6) % 7));
+    const byDay = {};
+    for (const s of sessions) (byDay[s.day] ??= []).push(s);
+    const month = berlinDay(first).slice(0, 7);
+    const count = sessions.filter((s) => s.day.startsWith(month)).length;
+    const isNow = month === todayKey.slice(0, 7);
+    const nav = (dm) => () => { shown = new Date(first.getFullYear(), first.getMonth() + dm, 1, 12); load(); };
+
+    const cells = [];
+    for (let d = start; d <= end; d = addD(d, 1)) {
+      const k = berlinDay(d);
+      const list = byDay[k] ?? [];
+      const types = list.map((s) => s.type);
+      const c = TYPES[["A", "B", "BO"].find((x) => types.includes(x))]?.[1];
+      const cls = ["md", k === todayKey && "today", d > now && "fut", k.slice(0, 7) !== month && "other", list.length && "has"]
+        .filter(Boolean).join(" ");
+      cells.push(el(list.length ? "button" : "div", {
+        type: list.length ? "button" : null, class: cls,
+        "aria-label": list.length ? `${d.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" })}: ${list.length} Training${list.length > 1 ? "s" : ""}` : null,
+        onclick: list.length ? () => showDay(k, list, changed) : null,
+      }, String(d.getDate()), el("span", { style: c ? `background:${c}` : null }, list.length > 1 ? String(list.length) : "")));
+    }
+    box.replaceChildren(
       el("div", { class: "calhead" },
         el("button", { type: "button", class: "calnav", "aria-label": "Monat zurück", onclick: nav(-1) }, "‹"),
         el("div", {}, el("b", {}, first.toLocaleDateString("de-DE", { month: "long", year: "numeric" })),
           el("span", { class: "lbl" }, ` · ${count} Training${count === 1 ? "" : "s"}`)),
         el("button", { type: "button", class: "calnav", "aria-label": "Monat vor", onclick: nav(1), disabled: isNow }, "›"),
       ),
-      el("div", { class: "month" },
-        WD.map((n) => el("div", { class: "mh" }, n)),
-        Array.from({ length: lead }, () => el("div")),
-        Array.from({ length: days }, (_, i) => day(new Date(first.getFullYear(), first.getMonth(), i + 1, 12), "md", String(i + 1))),
-      ),
+      el("div", { class: "month" }, WD.map((n) => el("div", { class: "mh" }, n)), cells),
       el("div", { class: "legend" }, ["A", "B", "BO"].map((k) => el("span", { style: `--k:${TYPES[k][1]}` }, TYPES[k][0]))),
     );
+    return [start, end];
   }
-  drawMonth();
 
+  function load() {
+    const first = shown;
+    const [start, end] = draw(first, []); // sofort das Raster, Griffe kommen gleich
+    cachedApi(`history?from=${berlinDay(start)}&to=${berlinDay(end)}&limit=200`, ({ sessions }) => {
+      if (shown === first) draw(first, sessions);
+    }).catch(() => {}); // ohne Netz und ohne Gespeichertes: leerer Monat
+  }
+  load();
+  return box;
+}
+
+function weekBox(t) {
   const left = Math.max(0, t.week.goal - t.week.done);
-  return el("div", { class: "wrap hero" },
-    el("div", {},
-      el("div", { class: "lbl" }, "Diese Woche"),
-      el("div", { class: "big" }, String(t.week.done), el("small", {}, ` / ${t.week.goal}`)),
-      el("div", { class: "lbl" }, left ? `noch ${left} Einheit${left > 1 ? "en" : ""} bis zum Wochenziel` : "Wochenziel geschafft – stark!"),
-      el("div", { class: "week" }, week),
-    ),
-    cal,
+  return el("div", { class: "weekbox" },
+    el("div", { class: "lbl" }, "Diese Woche"),
+    el("div", { class: "big" }, String(t.week.done), el("small", {}, ` / ${t.week.goal}`)),
+    el("div", { class: "lbl" }, left ? `noch ${left} Einheit${left > 1 ? "en" : ""} bis zum Wochenziel` : "Wochenziel geschafft – stark!"),
   );
 }
 
+// ---------- Seite ----------
+let mode = "normal";
+
 export async function heute(root, top) {
-  const again = () => { root.replaceChildren(); top.replaceChildren(); heute(root, top); };
+  redraw = () => { if (root.isConnected) { root.replaceChildren(); top.replaceChildren(); heute(root, top); } };
   const running = getRun();
-  if (running) return training(root, top, running, again);
+  if (running) return training(root, top, running, redraw);
 
+  const week = el("div");
+  top.replaceChildren(el("div", { class: "wrap hero" }, week, calendar()));
   root.append(el("p", { class: "muted" }, "Lade …"));
-  const [t, { sessions }] = await Promise.all([api("today"), api("history?limit=200")]);
-  root.replaceChildren();
-  top.replaceChildren(hero(t, sessions, again));
+  try {
+    await cachedApi("today", (t) => {
+      week.replaceChildren(weekBox(t));
+      root.replaceChildren(...page(t));
+    });
+  } catch (e) {
+    root.replaceChildren(el("p", { class: "msg err" }, navigator.onLine ? e.message : "Keine Verbindung und noch nichts gespeichert. Einmal mit Internet öffnen, dann geht es auch offline."));
+  }
+}
 
-  let mode = "normal";
+function page(t) {
   const list = el("div");
   const modeBtns = MODES.map(([m, label]) =>
     el("button", { type: "button", onclick: () => { mode = m; draw(); } }, label, el("small", {}, `${t.durations[m]} Min`))
@@ -150,12 +163,22 @@ export async function heute(root, top) {
     list.replaceChildren(...kids);
   }
 
+  const out = el("div", { class: "msg" });
   const other = t.type === "A" ? "B" : "A";
   const unit = (k) => {
     const on = k === t.type;
     const b = el("button", {
       class: `unit${on ? " on" : ""}`, type: "button", style: `--k:${TYPES[k][1]}`,
-      onclick: on ? null : async () => { b.disabled = true; await api("want", { method: "POST", body: { type: k } }); again(); },
+      onclick: on ? null : async () => {
+        b.disabled = true;
+        try {
+          await api("want", { method: "POST", body: { type: k } });
+          changed();
+        } catch (e) {
+          b.disabled = false;
+          msg(out, navigator.onLine ? e.message : "Tauschen geht nur mit Internet.", true);
+        }
+      },
     },
       on ? el("em", {}, "dran") : null,
       el("b", {}, TYPES[k][0]),
@@ -165,10 +188,11 @@ export async function heute(root, top) {
   };
 
   const q = queued();
-  root.append(
+  draw();
+  return [
     q ? el("div", { class: "card row sp", style: "border-color:var(--BO)" },
       el("div", {}, el("h3", {}, "Noch nicht übertragen"), el("div", { class: "muted small" }, `${q} Einheit${q > 1 ? "en warten" : " wartet"} auf Internet.`)),
-      el("button", { class: "small-btn", type: "button", onclick: async () => { await flushQueue(); again(); } }, "Jetzt senden")) : null,
+      el("button", { class: "small-btn", type: "button", onclick: async () => { await flushQueue(); changed(); } }, "Jetzt senden")) : null,
     t.running ? el("div", { class: "card", style: "border-color:var(--A)" }, el("h3", {}, "Läuft auf der Uhr"),
       el("div", { class: "muted small" }, `${MODES.find(([m]) => m === t.running.mode)?.[1]} · seit ${
         new Date(t.running.started_at * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} Uhr`)) : null,
@@ -176,15 +200,15 @@ export async function heute(root, top) {
       el("div", { class: "row sp", style: "margin-bottom:12px" }, el("h2", { style: "margin:0" }, "Nächste Einheit"),
         el("span", { class: "muted small" }, `Tippen zum Tauschen`)),
       el("div", { class: "units" }, unit(t.type), unit(other)),
+      out,
       t.hint ? el("div", { class: "hint", style: "margin-top:14px" }, t.hint) : null,
       el("div", { class: "row", style: "margin:16px 0 6px" }, el("span", { class: "small muted" }, "Zeit heute"), el("div", { class: "seg" }, modeBtns)),
       list,
-      el("button", { class: "acc wide", type: "button", onclick: () => { startRun(t, mode); again(); } }, "Training starten"),
+      el("button", { class: "acc wide", type: "button", onclick: () => { startRun(t, mode); redraw(); } }, "Training starten"),
       el("p", { class: "note", style: "text-align:center;margin:10px 0 0" }, "Oder auf der Uhr starten – beides zählt gleich."),
     ),
     boulderCard(),
-  );
-  draw();
+  ].filter(Boolean);
 }
 
 function boulderCard() {
@@ -207,6 +231,7 @@ function boulderCard() {
           body: { day: day.value, minutes: Number(min.value), rpe: Number(rpe.value), client_id: `web:${Date.now()}` },
         });
         msg(out, "Eingetragen. Die Uhr bekommt den Hinweis beim nächsten Sync.");
+        setTimeout(changed, 1200);
       } catch (err) {
         msg(out, err.message, true);
       }

@@ -61,3 +61,30 @@ export function msg(target, text, err = false) {
   target.textContent = text;
   target.classList.toggle("err", err);
 }
+
+// ---------- Zwischenspeicher: sofort das Letzte zeigen, im Hintergrund frisch laden ----------
+const CACHE = "trainingsplan.cache.";
+
+/** GET mit Gedächtnis: show(daten, frisch) wird sofort mit dem Gespeicherten gerufen (falls vorhanden)
+ *  und noch einmal, wenn die Antwort vom Server anders ist. Ohne Netz bleibt es beim Gespeicherten. */
+export async function cachedApi(path, show) {
+  const key = CACHE + path;
+  const old = localStorage.getItem(key);
+  if (old) show(JSON.parse(old), false);
+  try {
+    const fresh = await api(path);
+    const txt = JSON.stringify(fresh);
+    localStorage.setItem(key, txt);
+    if (txt !== old) show(fresh, true);
+  } catch (e) {
+    if (!old) throw e; // nichts gespeichert und kein Netz: Fehler zeigen
+  }
+}
+
+/** Gespeichertes ohne Server lesen (oder null). */
+export const cachedGet = (path) => JSON.parse(localStorage.getItem(CACHE + path) ?? "null");
+
+/** Nach Änderungen (Training beendet, gelöscht, Abmelden) Gespeichertes verwerfen. */
+export function dropCache(prefix = "") {
+  for (const k of Object.keys(localStorage)) if (k.startsWith(CACHE + prefix)) localStorage.removeItem(k);
+}

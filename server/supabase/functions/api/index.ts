@@ -93,6 +93,9 @@ const check = <T>(r: { data: T; error: unknown }): T => {
 
 // ---------- Anmeldung ----------
 
+/** Schon geprüfte Login-Tokens (5 Minuten, solange die Funktion warm ist) – spart den Weg zu Supabase Auth. */
+const seen = new Map<string, { userId: string; until: number }>();
+
 async function who(req: Request): Promise<Who> {
   const device = req.headers.get("x-device-token");
   if (device) {
@@ -105,8 +108,14 @@ async function who(req: Request): Promise<Who> {
   }
   const jwt = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   if (jwt) {
+    const hit = seen.get(jwt);
+    if (hit && hit.until > Date.now()) return { userId: hit.userId, kind: "web" };
     const { data, error } = await db.auth.getUser(jwt);
-    if (!error && data.user) return { userId: data.user.id, kind: "web" };
+    if (!error && data.user) {
+      if (seen.size > 100) seen.clear();
+      seen.set(jwt, { userId: data.user.id, until: Date.now() + 5 * 60_000 });
+      return { userId: data.user.id, kind: "web" };
+    }
   }
   throw new HttpError(401, "Nicht angemeldet");
 }
@@ -165,9 +174,11 @@ function newPid(used: Record<string, unknown>): number {
 
 /** Vorschlag + Vorab-Einheit. Während einer laufenden Einheit bleibt deren Vorab-Einheit. */
 async function buildToday(userId: string) {
-  const settings = await loadSettings(userId);
-  const history = await loadHistory(userId);
-  const { s, events } = await loadActive(userId);
+  const [settings, history, { s, events }] = await Promise.all([
+    loadSettings(userId),
+    loadHistory(userId),
+    loadActive(userId),
+  ]);
   const t = today(settings, history, berlinDay(), s?.want);
 
   let pid: number;
@@ -383,10 +394,15 @@ async function healthDone(w: Who, body: { ids: string[] }) {
 
 async function history(w: Who, url: URL) {
   const limit = Math.min(200, Number(url.searchParams.get("limit") ?? 50));
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  const from = url.searchParams.get("from") ?? "";
+  const to = url.searchParams.get("to") ?? "";
+  let q = db.from("sessions").select("id, type, day, started_at, finished_at, mode, rpe, minutes, kcal, hr, items, ups")
+    .eq("user_id", w.userId).eq("deleted", false);
+  if (day.test(from)) q = q.gte("day", from); // Kalender: nur der gezeigte Zeitraum
+  if (day.test(to)) q = q.lte("day", to);
   const rows = check(
-    await db.from("sessions").select("id, type, day, started_at, finished_at, mode, rpe, minutes, kcal, hr, items, ups")
-      .eq("user_id", w.userId).eq("deleted", false).order("day", { ascending: false })
-      .order("started_at", { ascending: false }).limit(limit),
+    await q.order("day", { ascending: false }).order("started_at", { ascending: false }).limit(limit),
   );
   return { sessions: rows };
 }

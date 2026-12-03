@@ -2,7 +2,7 @@
 // der Server wertet beides mit derselben Logik aus (splitLog, resultsFromEvents, evaluate).
 // Liegt im localStorage: Neu laden oder kurz offline schadet nicht.
 import { BANDS } from "./data.js";
-import { api } from "./lib.js";
+import { api, dropCache } from "./lib.js";
 
 export const EV = { START: 1, SET: 2, SKIP: 3, RIR: 4, LOAD: 5, ALT: 6, HR: 7, FINISH: 8 };
 export const MODES = ["kurz", "normal", "lang"];
@@ -73,7 +73,9 @@ export async function finishRun(r, rpe) {
   addEvent(r, EV.FINISH, 0, 0, rpe);
   dropRun();
   try {
-    return await api("finish", { method: "POST", body: { events: r.events } });
+    const res = await api("finish", { method: "POST", body: { events: r.events } });
+    dropCache(); // Woche, Kalender und Plan haben sich geändert
+    return res;
   } catch (e) {
     if (/kennt der Server nicht|nicht abgeschlossen/.test(e.message)) throw e;
     const q = read(QUEUE, []);
@@ -92,6 +94,7 @@ export async function flushQueue() {
     catch (e) { if (!/kennt der Server nicht|nicht abgeschlossen/.test(e.message)) rest.push(events); }
   }
   localStorage.setItem(QUEUE, JSON.stringify(rest));
+  if (rest.length < q.length) dropCache();
   return { sent: q.length - rest.length, left: rest.length };
 }
 export const queued = () => read(QUEUE, []).length;
