@@ -4,6 +4,7 @@ import {
   boulderRecent,
   buildPreload,
   buildSession,
+  dbWant,
   evaluate,
   EX,
   EXERCISES,
@@ -56,18 +57,55 @@ Deno.test("Pläne verweisen nur auf vorhandene Übungen", () => {
   }
 });
 
-Deno.test("Startlasten laut Spec", () => {
+Deno.test("Startlasten (Hanteln auf echte Stufen der Scheiben, Abweichung von der Spec)", () => {
+  assertEquals(dbWant(S(), "b_goblet"), 8.11);
+  assertEquals(dbWant(S(), "d_floor"), 5.61);
+  assertEquals(dbWant(S(), "z_curl"), 4.61);
+  assertEquals(dbWant(S(), "b_glute"), 9.61);
+  assertEquals(dbWant(S(), "d_lat"), 2.11);
+  assertEquals(dbWant(S({ loads: { b_goblet: 8 } }), "b_goblet"), 8.11); // alte Werte werden gerundet
   const ses = buildSession("A", "lang", S());
-  const load = (k: string) => ses.items.find((i) => i.key === k)!.sets[0].load;
-  assertEquals(load("b_goblet"), 8);
-  assertEquals(load("d_floor"), 6);
-  assertEquals(load("h_facepull"), "Rot");
-  assertEquals(load("z_curl"), 5);
+  assertEquals(ses.items.find((i) => i.key === "h_facepull")!.sets[0].load, "Rot");
   const b = buildSession("B", "lang", S());
-  const lb = (k: string) => b.items.find((i) => i.key === k)!.sets[0].load;
-  assertEquals(lb("b_glute"), 10);
-  assertEquals(lb("h_pullapart"), "Gelb");
-  assertEquals(lb("d_lat"), 2);
+  assertEquals(b.items.find((i) => i.key === "h_pullapart")!.sets[0].load, "Gelb");
+});
+
+Deno.test("Hanteln: höchstens einmal umstecken, Paare gleich schwer, mit Anweisung", () => {
+  for (const t of ["A", "B"] as const) {
+    for (const m of ["kurz", "normal", "lang"] as const) {
+      const ses = buildSession(t, m, S({ loads: { b_goblet: 14, d_floor: 7, b_rdl: 10, z_curl: 5, z_row_db: 12 } }));
+      const racks = ses.items.filter((i) => i.rack && !i.rack.startsWith("Beide"));
+      assert(racks.length >= 1 && racks.length <= 2, `${t} ${m}: ${racks.length}`);
+      assert(racks[0].rack!.startsWith("Hanteln:"));
+      // Items einer Gruppe: gleiches Gewicht je Hantel
+      const kg = (k: string) => ses.items.find((i) => i.key === k)?.sets[0].load;
+      if (t === "A") assertEquals(kg("d_floor"), kg("b_rdl"));
+      if (t === "B") assertEquals(kg("b_split"), kg("z_row_db"));
+    }
+  }
+  const a = buildSession("A", "normal", S({ loads: { b_goblet: 14, d_floor: 7, b_rdl: 10 } }));
+  const it = (k: string) => a.items.find((i) => i.key === k)!;
+  assertEquals(it("b_goblet").sets[0].load, 14.11);
+  assertEquals(it("b_goblet").rack, "Hanteln: eine Hantel auf 14,11 kg – je Seite 2 × 2,5 + 2 × 0,5");
+  assertEquals(it("d_floor").sets[0].load, 7.11);
+  assertEquals(it("d_floor").rack, "Umstecken: beide Hanteln auf 7,11 kg – je Seite 2,5");
+});
+
+Deno.test("Glute Bridge nimmt beide Hanteln, wenn das näher am Wunsch ist", () => {
+  const b = buildSession("B", "normal", S());
+  const g = b.items.find((i) => i.key === "b_glute")!;
+  assertEquals(g.sets[0].load, 9.22);
+  assertEquals(g.rack, "Beide Hanteln zusammen nehmen (9,22 kg)");
+});
+
+Deno.test("Wegen Umsteckens gedeckelt: Wunsch-Gewicht bleibt, auch wenn geschafft", () => {
+  const s = S({ loads: { d_floor: 5.61, b_rdl: 9.61 } });
+  const { s: out, u } = run("A", "b_rdl", [12, 12, 12], s, { changed: false });
+  assertEquals(u.outcome, "hold");
+  assertEquals(out.loads.b_rdl, 9.61);
+  // von Hand geändert zählt wie gewohnt
+  const m = run("A", "b_rdl", [12, 12, 12], s, { changed: true, load: 7.11 });
+  assertEquals(m.s.loads.b_rdl, 8.11);
 });
 
 // ---------- Zeitstufen ----------
@@ -149,8 +187,8 @@ Deno.test("Alternativen für „tut weh“", () => {
 Deno.test("Vorab-Einheit: gemeinsame Items, Ablauf je Stufe", () => {
   const p = buildPreload("A", S());
   const lang = buildSession("A", "lang", S());
-  // Lang-Items + ein eigenes Walking-Pad-Item für Normal (10 statt 15 Min)
-  assertEquals(p.items.length, lang.items.length + 1);
+  // Lang-Items + eigene Items, wo sich Walking Pad oder Hantelgewicht je Stufe unterscheiden
+  assert(p.items.length >= lang.items.length + 1 && p.items.length <= lang.items.length + 4);
   for (const m of ["kurz", "normal", "lang"] as const) {
     const ses = buildSession("A", m, S());
     assertEquals(p.modes[m].seq.length, ses.seq.length);
@@ -214,17 +252,17 @@ Deno.test("today(): Typ, Woche, Bouldern, Dauern", () => {
 
 Deno.test("Geschafft → +Schrittweite, Ziel wieder lo", () => {
   const { s, u } = run("A", "b_goblet", [12, 12, 12], S({ targets: { b_goblet: 12 } }));
-  assertEquals(s.loads.b_goblet, 10);
+  assertEquals(s.loads.b_goblet, 9.11);
   assertEquals(s.targets.b_goblet, undefined);
   assertEquals(u.outcome, "up");
-  assertEquals(u.text, "Goblet Squat: nächstes Mal 10 kg");
+  assertEquals(u.text, "Goblet Squat: nächstes Mal 9,11 kg – je Seite 0,5 drauf");
   const ses = buildSession("A", "normal", s);
   assertEquals(ses.items.find((i) => i.key === "b_goblet")!.target, 8);
 });
 
 Deno.test("„3+ übrig“ → doppelte Schrittweite, „0 übrig“ → einfache", () => {
-  assertEquals(run("A", "b_goblet", [12, 12, 12], S(), { rir: "3+" }).s.loads.b_goblet, 12);
-  assertEquals(run("A", "b_goblet", [12, 12, 12], S(), { rir: "0" }).s.loads.b_goblet, 10);
+  assertEquals(run("A", "b_goblet", [12, 12, 12], S(), { rir: "3+" }).s.loads.b_goblet, 9.61);
+  assertEquals(run("A", "b_goblet", [12, 12, 12], S(), { rir: "0" }).s.loads.b_goblet, 9.11);
   // Band: nie doppelt
   assertEquals(run("A", "h_facepull", [15, 15], S(), { rir: "3+" }).s.loads.h_facepull, "Schwarz");
 });
@@ -233,19 +271,19 @@ Deno.test("Halten → gleiche Last, eine Wdh mehr", () => {
   const { s, u } = run("A", "d_floor", [10, 9, 9], S());
   assertEquals(u.outcome, "hold");
   assertEquals(u.text, null);
-  assertEquals(s.loads.d_floor, 6);
+  assertEquals(s.loads.d_floor, 5.61);
   assertEquals(s.targets.d_floor, 10);
 });
 
 Deno.test("Nicht geschafft zweimal → leichter; dazwischen Halten setzt zurück", () => {
-  let s = S({ loads: { b_rdl: 10 } });
+  let s = S({ loads: { b_rdl: 10, d_floor: 10 } });
   let r = run("A", "b_rdl", [8, 7, 8], s);
   assertEquals(r.u.outcome, "fail");
-  assertEquals(r.s.loads.b_rdl, 10);
+  assertEquals(r.s.loads.b_rdl, 9.61);
   r = run("A", "b_rdl", [8, null, 8], r.s); // ausgelassen = nicht geschafft
   assertEquals(r.u.outcome, "down");
-  assertEquals(r.s.loads.b_rdl, 8);
-  assertEquals(r.u.text, "Rum. Kreuzheben: nächstes Mal leichter, 8 kg");
+  assertEquals(r.s.loads.b_rdl, 8.11);
+  assertEquals(r.u.text, "Rum. Kreuzheben: nächstes Mal leichter, 8,11 kg – je Seite 1,25 runter, 0,5 drauf (beide Hanteln)");
   // fail, hold, fail → kein Runtergehen
   s = run("A", "b_rdl", [7, 8, 8], S()).s;
   s = run("A", "b_rdl", [9, 9, 9], s).s;
@@ -255,17 +293,18 @@ Deno.test("Nicht geschafft zweimal → leichter; dazwischen Halten setzt zurück
 
 Deno.test("Basis ist die tatsächlich benutzte Last", () => {
   const { s } = run("A", "b_goblet", [12, 12, 12], S(), { load: 9 });
-  assertEquals(s.loads.b_goblet, 11);
+  assertEquals(s.loads.b_goblet, 9.61);
   // auch ohne Steigerung (Haltung) wird die Last gemerkt
   const b = run("B", "h_extrot", [12, 12], S(), { load: "Rot" });
   assertEquals(b.s.loads.h_extrot, "Rot");
   assertEquals(b.u.outcome, "none");
 });
 
-Deno.test("Schrittweite einstellbar, Kommazahlen", () => {
-  const { s, u } = run("A", "b_goblet", [12, 12, 12], S({ step: 1.25 }));
-  assertEquals(s.loads.b_goblet, 9.25);
-  assertEquals(u.text, "Goblet Squat: nächstes Mal 9,25 kg");
+Deno.test("Hanteln: Stufen kommen von den Scheiben, nicht von der Schrittweite; oben ist Schluss", () => {
+  const { s } = run("A", "b_goblet", [12, 12, 12], S({ step: 2.5 }));
+  assertEquals(s.loads.b_goblet, 9.11);
+  const top = run("A", "b_goblet", [12, 12, 12], S({ loads: { b_goblet: 17.11 } }));
+  assertEquals([top.u.outcome, top.s.loads.b_goblet], ["hold", 17.11]);
 });
 
 Deno.test("Kurz: nur die geplanten 2 Sätze zählen", () => {
@@ -400,7 +439,7 @@ Deno.test("Dead Hang: nur Bestwert merken", () => {
 
 Deno.test("Hammer-Curls im Lang-Paar werden gesteigert", () => {
   const { s } = run("A", "z_curl", [12, 12], S(), {}, "lang");
-  assertEquals(s.loads.z_curl, 7);
+  assertEquals(s.loads.z_curl, 5.61);
 });
 
 Deno.test("evaluate verändert die Eingabe nicht", () => {

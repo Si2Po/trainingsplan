@@ -33,11 +33,11 @@ Deno.test("Ergebnisse aus Ereignissen: Sätze, Überspringen, Last, Wdh übrig",
   ];
   const { results } = resultsFromEvents(p, "normal", events);
   assertEquals(results.length, 1);
-  assertEquals(results[0], { key: "b_goblet", ex: "b_goblet", load: 10, done: [12, 11, null], rir: "3+" });
+  assertEquals(results[0], { key: "b_goblet", ex: "b_goblet", load: 10, done: [12, 11, null], rir: "3+", changed: true });
 });
 
 Deno.test("Alternative und Klimmzug-Band, Walking-Pad-Minuten", () => {
-  const f = idx("d_floor"), pu = idx("pullup");
+  const f = p.modes.normal.seq.map((st) => st.item).find((i) => p.items[i].key === "d_floor")!, pu = idx("pullup");
   const walk = p.items.findIndex((i) => i.key === "k_walk" && i.optional);
   const { results, cardioMin } = resultsFromEvents(p, "normal", [
     ev(EV.START),
@@ -59,7 +59,7 @@ Deno.test("Kurz: Ergebnisse passen zu evaluate (2 Sätze reichen für „geschaf
   const { results } = resultsFromEvents(p, "kurz", [ev(EV.START), ev(EV.SET, g, 0, 12), ev(EV.SET, g, 1, 12)]);
   const items = itemsForMode(p, "kurz").filter((i): i is SessionItem => !!i);
   const out = evaluate(items, results, withDefaults());
-  assertEquals(out.settings.loads.b_goblet, 10);
+  assertEquals(out.settings.loads.b_goblet, 9.11);
   assert(out.updates[0].text);
 });
 

@@ -24,6 +24,10 @@ export interface Exercise {
   cue: string;
   kind: Kind;
   load: "kg" | "band" | null;
+  /** Kurzhantel: beide gleich schwer (pair) oder eine allein (single, darf Scheiben der anderen leihen). */
+  db?: "pair" | "single";
+  /** Darf beide Hanteln zusammen nehmen (z. B. Glute Bridge: beide auf der Hüfte, Last = 2 × Hantel). */
+  db2?: boolean;
   perSide?: boolean;
   /** Startlast, wenn noch nichts gespeichert ist. */
   start?: number | Band;
@@ -74,6 +78,8 @@ export interface SessionItem {
   /** Auf der Uhr überspringbar (Walking Pad bei Normal). */
   optional?: boolean;
   alts: AltPlan[];
+  /** Kurzhanteln vor dieser Übung bestücken/umstecken („Umstecken auf 4,61 kg: …“). */
+  rack?: string;
 }
 
 /** Ein Schritt im Ablauf: Satz `set` von Item `item`, danach `rest` s Pause. */
@@ -137,6 +143,8 @@ export interface ItemResult {
   /** Pro geplantem Satz: Wdh/Sekunden, null = ausgelassen. */
   done: (number | null)[];
   rir?: Rir | null;
+  /** Last während der Einheit von Hand geändert? (false = wie geplant, ggf. wegen Umstecken gedeckelt) */
+  changed?: boolean;
 }
 
 export type Outcome = "up" | "hold" | "fail" | "down" | "record" | "none";

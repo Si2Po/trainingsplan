@@ -1,4 +1,5 @@
 import { today, withDefaults } from "./logic/logic.mjs";
+import { dbSteps } from "./logic/plates.mjs";
 import { itemsForMode } from "./logic/events.mjs";
 const settings = withDefaults({ body: { weightKg: 78 } });
 // Erfundene Trainings: Nov + Dez 2026
@@ -15,7 +16,7 @@ const sessions = days.map(([day, type], i) => {
     hr: { avg: 112, max: 151 }, items, ups: i % 3 ? ["Goblet Squat: nächstes Mal 10 kg"] : ["Bodendrücken: nächstes Mal leichter, 6 kg", "Klimmzug: nächstes Mal Band Schwarz"] };
 }).reverse();
 const out = {
-  today: { type: t.type, week: t.week, boulder: t.boulder, hint: t.hint, durations: t.durations, pid: 4242, preload: t.preload, step: 2, running: null, watch: "" },
-  sessions, profile: { settings }, tokens: { tokens: [{ id: "x", kind: "watch", name: "Pebble", created_at: "2026-12-01", last_seen: "2026-12-03T08:00:00Z" }] },
+  today: { type: t.type, week: t.week, boulder: t.boulder, hint: t.hint, durations: t.durations, pid: 4242, preload: t.preload, step: 2, db: { pair: dbSteps("pair"), single: dbSteps("single") }, running: null, watch: "" },
+  sessions, profile: { settings, db: { pair: dbSteps("pair"), single: dbSteps("single") } }, tokens: { tokens: [{ id: "x", kind: "watch", name: "Pebble", created_at: "2026-12-01", last_seen: "2026-12-03T08:00:00Z" }] },
 };
 console.log(JSON.stringify(out));

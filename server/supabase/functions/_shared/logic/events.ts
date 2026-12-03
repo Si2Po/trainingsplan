@@ -111,6 +111,7 @@ export function resultsFromEvents(p: Preload, mode: Mode, events: WatchEvent[]):
       load: used,
       done: d.map((v) => (v === undefined ? null : v)),
       rir: rir[i],
+      changed: load[i] !== undefined,
     });
   });
   return { results, cardioMin };

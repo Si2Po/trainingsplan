@@ -114,3 +114,15 @@ export const ALT_RANGE = { reps: { lo: 8, hi: 12 }, time: { lo: 30, hi: 30 } };
 export const BOULDER_HINT = "Bouldern: Klimmzug und Rudern 1 Satz weniger";
 /** Items, die nach dem Bouldern einen Satz weniger bekommen. */
 export const BOULDER_REDUCE = ["pullup", "z_row_db"];
+
+/** Kurzhanteln des Nutzers (gewogen/gemessen 03.12.2026). n = Scheiben je Hantel, mm = Dicke.
+ *  Platz je Seite getestet: 2 × 2,5 + 2 × 1,25 passen, mehr nicht. */
+export const DUMBBELL = {
+  bar: 2.11,
+  plates: [
+    { kg: 2.5, mm: 25.5, n: 2 },
+    { kg: 1.25, mm: 20.5, n: 2 },
+    { kg: 0.5, mm: 11, n: 2 },
+  ],
+  sideMm: 92,
+};

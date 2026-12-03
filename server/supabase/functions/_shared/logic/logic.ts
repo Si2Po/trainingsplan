@@ -44,6 +44,8 @@ import {
   type Update,
 } from "./types.ts";
 
+import { type DbUse, floorKg, loadChange, platesFor, platesText, snapKg, stepKg, changeText } from "./plates.ts";
+
 export * from "./types.ts";
 export { EX, EXERCISES } from "./exercises.ts";
 export { PLANS } from "./plan.ts";
@@ -106,7 +108,7 @@ function altPlan(ex: string, n: number, s: Settings): AltPlan {
   return { ex, sets: repeat(n, { lo: r.lo, hi: r.hi, load: loadFor(s, ex) }) };
 }
 
-function makeItem(e: PlanEntry, n: number, s: Settings): SessionItem {
+function makeItem(e: PlanEntry, n: number, s: Settings, db: Dumbbells = { load: {}, rack: {} }): SessionItem {
   const base = { key: e.key, block: e.block, group: e.group, progress: !!e.progress };
   let ex: string;
   let sets: SetPlan[];
@@ -152,7 +154,7 @@ function makeItem(e: PlanEntry, n: number, s: Settings): SessionItem {
     }
     default: {
       ex = e.ex!;
-      sets = repeat(n, { lo: e.lo, hi: e.hi, load: loadFor(s, ex) });
+      sets = repeat(n, { lo: e.lo, hi: e.hi, load: db.load[ex] ?? loadFor(s, ex) });
       target = e.lo < e.hi ? clamp(s.targets[ex] ?? e.lo, e.lo, e.hi) : e.lo;
     }
   }
@@ -160,7 +162,7 @@ function makeItem(e: PlanEntry, n: number, s: Settings): SessionItem {
   const alts = e.block === "main" || e.block === "extra"
     ? (EX[ex].alts ?? []).map((a) => altPlan(a, n, s))
     : [];
-  return { ...base, ex, sets, target, ladder: e.ladder, alts };
+  return { ...base, ex, sets, target, ladder: e.ladder, alts, ...(db.rack[e.key] ? { rack: db.rack[e.key] } : {}) };
 }
 
 /** Ablauf: Paare abwechselnd, Satz für Satz, mit Pause danach. */
@@ -210,13 +212,84 @@ export function estimateMinutes(items: SessionItem[], seq: SeqStep[], s: Setting
 }
 
 /** Konkrete Einheit für eine Zeitstufe. */
+// ---------- Kurzhanteln: Gewichte je Einheit, höchstens einmal umstecken ----------
+
+interface Dumbbells {
+  load: Record<string, number>; // Übung → Gewicht je Hantel in dieser Einheit
+  rack: Record<string, string>; // Item → Hinweis zum Bestücken/Umstecken davor
+}
+
+/** Gewünschtes Gewicht einer Hantel-Übung (auf echte Stufen gerundet). */
+export function dbWant(s: Settings, ex: string): number | null {
+  const use = EX[ex]?.db;
+  const l = loadFor(s, ex);
+  return use && typeof l === "number" ? snapKg(l, use) : null;
+}
+
+/**
+ * Verteilt die Hantel-Gewichte einer Einheit so, dass höchstens einmal umgesteckt wird.
+ * Übungen einer Gruppe (laufen abwechselnd) bekommen immer dasselbe Gewicht. Die Gruppen werden
+ * in höchstens zwei Abschnitte geteilt; je Abschnitt gilt das leichteste gewünschte Gewicht
+ * (nie schwerer als geplant). Geteilt wird dort, wo am wenigsten Gewicht „verschenkt“ wird.
+ */
+export function assignDumbbells(entries: PlanEntry[], s: Settings): Dumbbells {
+  type It = { key: string; ex: string; use: DbUse; want: number; both: boolean };
+  const groups: { group: number; items: It[] }[] = [];
+  for (const e of entries) {
+    const want = e.ex ? dbWant(s, e.ex) : null;
+    if (!e.ex || want == null) continue;
+    const it = { key: e.key, ex: e.ex, use: EX[e.ex].db!, want, both: !!EX[e.ex].db2 };
+    const last = groups.at(-1);
+    if (last && last.group === e.group) last.items.push(it);
+    else groups.push({ group: e.group, items: [it] });
+  }
+  const out: Dumbbells = { load: {}, rack: {} };
+  if (!groups.length) return out;
+
+  // Last einer Übung bei Hantelgewicht w: eine Hantel, oder beide zusammen, wenn das näher am Wunsch ist
+  const eff = (i: It, w: number) => (i.both && 2 * w <= i.want + 1e-9 ? Math.round(2 * w * 100) / 100 : w);
+  const seg = (gs: typeof groups) => {
+    const items = gs.flatMap((g) => g.items);
+    const use: DbUse = items.some((i) => i.use === "pair") ? "pair" : "single";
+    // Übungen, die auch beide Hanteln nehmen können, bestimmen das Gewicht nur, wenn sie allein sind
+    const fix = items.filter((i) => !i.both || use === "single");
+    const w = floorKg(Math.min(...(fix.length ? fix : items).map((i) => i.want)), use);
+    return { items, use, w, cost: items.reduce((c, i) => c + Math.max(0, i.want - eff(i, w)) / i.want, 0) };
+  };
+  let best = [seg(groups)];
+  for (let k = 1; k < groups.length; k++) {
+    const cand = [seg(groups.slice(0, k)), seg(groups.slice(k))];
+    if (cand[0].cost + cand[1].cost < best.reduce((c, x) => c + x.cost, 0) - 1e-9) best = cand;
+  }
+
+  let prev: { p: number[]; use: DbUse; w: number } | null = null;
+  for (const g of best) {
+    for (const i of g.items) {
+      out.load[i.ex] = eff(i, g.w);
+      if (out.load[i.ex] !== g.w) out.rack[i.key] = `Beide Hanteln zusammen nehmen (${String(out.load[i.ex]).replace(".", ",")} kg)`;
+    }
+    const p = platesFor(g.w, g.use, prev?.use === g.use ? prev.p : undefined);
+    const who = g.use === "pair" ? "beide Hanteln" : "eine Hantel";
+    const kg = `${String(g.w).replace(".", ",")} kg`;
+    if (!prev) out.rack[g.items[0].key] = `Hanteln: ${who} auf ${kg} – ${platesText(p)}`;
+    else if (prev.use === g.use) {
+      const ch = changeText(prev.p, p);
+      if (ch) out.rack[g.items[0].key] = `Umstecken auf ${kg}: ${ch}${g.use === "pair" ? " (beide Hanteln)" : ""}`;
+    } else out.rack[g.items[0].key] = `Umstecken: ${who} auf ${kg} – ${platesText(p)}`;
+    prev = { p, use: g.use, w: g.w };
+  }
+  return out;
+}
+
 export function buildSession(
   type: HomeType,
   mode: Mode,
   settings: Settings,
   opts: BuildOpts = {},
 ): PlannedSession {
-  const items = entriesFor(type, mode).map((e) => makeItem(e, setCount(e, mode, opts), settings));
+  const entries = entriesFor(type, mode);
+  const db = assignDumbbells(entries, settings);
+  const items = entries.map((e) => makeItem(e, setCount(e, mode, opts), settings, db));
   const min = CARDIO_MIN[mode];
   if (min > 0) {
     items.push({
@@ -258,7 +331,7 @@ export function buildPreload(type: HomeType, settings: Settings, opts: BuildOpts
     const ses = buildSession(type, mode, settings, opts);
     const map = ses.items.map((it) => {
       let u = items.findIndex((x) =>
-        x.key === it.key && !!x.optional === !!it.optional &&
+        x.key === it.key && !!x.optional === !!it.optional && x.rack === it.rack &&
         (isPrefix(it.sets, x.sets) || isPrefix(x.sets, it.sets))
       );
       if (u < 0) u = items.push(structuredClone(it)) - 1;
@@ -395,23 +468,40 @@ function countFail(s: Settings, key: string): boolean {
 function progressDouble(c: Ctx, ex: string, sets: SetPlan[], r: ItemResult) {
   const { s } = c;
   const { lo, hi } = sets[0];
-  const load = r.load ?? loadFor(s, ex);
+  const use = EX[ex]?.db;
+  const want = dbWant(s, ex);
+  const raw = r.load ?? loadFor(s, ex);
+  const load = use && typeof raw === "number" ? snapKg(raw, use) : raw;
+  // Wegen Umsteckens leichter als gewünscht (nicht von Hand geändert): gewünschtes Gewicht bleibt
+  const capped = use != null && r.changed === false && want != null && typeof load === "number" && load < want;
   const v = judge(r.done, sets.length, lo, hi);
   if (v === "reached") {
     delete s.fails[ex];
+    if (capped) {
+      s.targets[ex] = hi;
+      return c.up("hold", null);
+    }
     delete s.targets[ex];
-    const next = heavier(load, s.step, r.rir === "3+" && typeof load === "number");
+    const double = r.rir === "3+" && typeof load === "number";
+    if (use && typeof load === "number") {
+      const next = stepKg(load, use, double ? 2 : 1);
+      if (next <= load) return c.up("hold", null); // schwerer geht mit den Scheiben nicht
+      s.loads[ex] = next;
+      return c.up("up", `${c.short}: nächstes Mal ${loadChange(load, next, use)}`);
+    }
+    const next = heavier(load, s.step, double);
     if (next == null) return c.up("hold", null);
     s.loads[ex] = next;
     return c.up("up", `${c.short}: nächstes Mal ${fmtLoad(next)}`);
   }
   if (v === "failed") {
     if (!countFail(s, ex)) return c.up("fail", null);
-    const next = lighter(load, s.step);
-    if (next == null) return c.up("fail", null);
+    const next = use && typeof load === "number" ? stepKg(load, use, -1) : lighter(load, s.step);
+    if (next == null || next === load) return c.up("fail", null);
     s.loads[ex] = next;
     delete s.targets[ex];
-    return c.up("down", `${c.short}: nächstes Mal leichter, ${fmtLoad(next)}`);
+    const how = use && typeof load === "number" ? loadChange(load, next as number, use) : fmtLoad(next);
+    return c.up("down", `${c.short}: nächstes Mal leichter, ${how}`);
   }
   delete s.fails[ex];
   s.targets[ex] = clamp(minDone(r.done) + 1, lo, hi);
@@ -579,7 +669,9 @@ export function evaluate(
     if (!item) continue;
     const isAlt = r.ex !== item.ex;
     // Basis ist immer die tatsächlich benutzte Last (Klimmzug-Band separat).
-    if (r.load != null && !(item.ladder === "pullup" && !isAlt)) s.loads[r.ex] = r.load;
+    // Gedeckelte Hantel-Last (wegen Umsteckens, changed = false) überschreibt das gewünschte Gewicht nicht.
+    const keep = r.changed === false && EX[r.ex]?.db != null;
+    if (r.load != null && !keep && !(item.ladder === "pullup" && !isAlt)) s.loads[r.ex] = r.load;
 
     const ctx: Ctx = {
       s,

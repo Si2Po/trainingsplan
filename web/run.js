@@ -38,7 +38,7 @@ export function decodeLoad(v) {
 /** Neue Einheit aus der Vorab-Einheit von `GET today`. */
 export function startRun(today, mode) {
   const r = {
-    pid: today.pid, type: today.type, mode, step: today.step ?? 2,
+    pid: today.pid, type: today.type, mode, step: today.step ?? 2, db: today.db ?? null,
     preload: today.preload, seq: 1, events: [], started: now(), id: Math.random().toString(36).slice(2),
     sent: 0, remote: [], watch: false, // gemeinsame Einheit: bestätigt bis seq, Ereignisse der Uhr, Uhr dabei?
   };

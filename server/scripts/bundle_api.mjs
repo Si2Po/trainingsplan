@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.dirname(fileURLToPath(import.meta.url)) + "/..";
 const logic = `${root}/supabase/functions/_shared/logic`;
-const order = ["types.ts", "exercises.ts", "plan.ts", "watchformat.ts", "logic.ts", "events.ts"];
+const order = ["types.ts", "exercises.ts", "plan.ts", "plates.ts", "watchformat.ts", "logic.ts", "events.ts"];
 const TEXT_FIELDS = ["name", "category", "equipment", "muscles", "steps", "mistakes", "easier", "harder", "wrist", "note"];
 
 const strip = (src) =>

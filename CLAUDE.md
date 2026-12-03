@@ -13,6 +13,7 @@ Persönliche Trainings-App: Die **Pebble Time 2 ist das Hauptgerät**, Web/Handy
 
 ## Logik-Modul (`server/supabase/functions/_shared/logic/`)
 - `types.ts` Typen · `exercises.ts` Übungsbibliothek · `plan.ts` Pläne A/B, Zeitstufen, Leitern, Pausen (alles als Daten) · `logic.ts` Funktionen · `logic_test.ts` Tests.
+- `plates.ts` Kurzhanteln: echte Gewichtsstufen aus den Scheiben (`DUMBBELL` in `plan.ts`), Steck-Anweisungen. `assignDumbbells` in `logic.ts` wählt je Einheit höchstens ein Umstecken; Steigern = nächste echte Stufe (Schrittweite gilt nur noch für andere kg-Lasten).
 - Reine Funktionen, keine Datenbank, kein Netzwerk. Einstieg: `today()`, `buildSession()`, `buildPreload()`, `evaluate()`, `kcal()`.
 - Plan-Werte (Sätze, Bereiche, Startlasten, Pausen) in `plan.ts` bzw. `exercises.ts` ändern, nicht in `logic.ts`.
 - Tests: `cd server && deno task test`. Ohne Deno: Logik-TS mit dem TypeScript aus VS Code übersetzen und `Deno.test` nachbilden (siehe Verlauf, `tools/vorschau/tr.cjs`). Imports mit `.ts`-Endung (Deno). Asserts aus `node:assert`.

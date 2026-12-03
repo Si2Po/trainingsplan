@@ -206,6 +206,8 @@ export function training(root, top, r, onDone) {
 
   function loadRow(i) {
     const l = curLoad(i);
+    const exId = st.alt[i] >= 0 ? items[i].alts[st.alt[i]].ex : items[i].ex;
+    const steps = EX[exId].db && r.db?.[EX[exId].db]; // Kurzhanteln: nur echte Stufen
     if (l == null) return null;
     const set = (x) => { emit(EV.LOAD, i, 0, encodeLoad(x)); draw(); };
     if (typeof l === "string") {
@@ -213,10 +215,16 @@ export function training(root, top, r, onDone) {
         el("select", { onchange: (e) => set(e.target.value) }, BANDS.map((b) => el("option", { value: b, selected: b === l }, b))));
     }
     const stp = r.step || 2;
+    const move = (d) => {
+      if (!steps) return Math.max(0, Math.round((l + d * stp) * 100) / 100);
+      const k = steps.findIndex((v) => v >= l - 0.005);
+      const at = k < 0 ? steps.length - 1 : steps[k] > l + 0.005 && d > 0 ? k - 1 : k;
+      return steps[Math.max(0, Math.min(steps.length - 1, at + d))];
+    };
     return el("div", { class: "loadrow" }, el("span", { class: "muted small" }, "Gewicht"),
-      el("button", { class: "pm", type: "button", onclick: () => set(Math.max(0, Math.round((l - stp) * 100) / 100)) }, "−"),
+      el("button", { class: "pm", type: "button", onclick: () => set(move(-1)) }, "−"),
       el("b", { class: "loadval" }, fmtLoad(l)),
-      el("button", { class: "pm", type: "button", onclick: () => set(Math.round((l + stp) * 100) / 100) }, "+"));
+      el("button", { class: "pm", type: "button", onclick: () => set(move(1)) }, "+"));
   }
 
   function itemCard(i) {
@@ -231,6 +239,7 @@ export function training(root, top, r, onDone) {
     const askRir = it.progress && ex.kind === "reps" && st.val[i][n[i] - 1] != null;
 
     return el("div", { class: `ex${allDone ? " done" : ""}` },
+      it.rack && st.alt[i] < 0 ? el("div", { class: "rack" }, it.rack) : null,
       el("div", { class: "exh" },
         el("button", { class: "mini", type: "button", "aria-label": `Anleitung ${ex.name}`, onclick: () => showInfo(exId) }, figure(exId)),
         el("div", {},

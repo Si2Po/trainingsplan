@@ -39,6 +39,10 @@ import {
   type WatchEvent,
 } from "../_shared/logic/events.ts";
 import { encodePreload } from "../_shared/logic/watchformat.ts";
+import { dbSteps } from "../_shared/logic/plates.ts";
+
+/** Mögliche Hantelgewichte (für ± in der Web-App und die Einstellungen). */
+const DB_STEPS = () => ({ pair: dbSteps("pair"), single: dbSteps("single") });
 
 type Client = "web" | "watch" | "shortcut";
 interface Who {
@@ -305,6 +309,7 @@ async function buildToday(userId: string) {
     preload,
     bytes,
     step: settings.step,
+    db: DB_STEPS(),
     // läuft gerade eine Einheit (Uhr oder anderes Gerät)? Die Web-App kann mitmachen.
     running: running ? { pid, mode: s!.run!.mode, started_at: s!.run!.started_at } : null,
   };
@@ -658,7 +663,7 @@ Deno.serve(async (req) => {
       case "POST health/done": allow(w, "shortcut"); return json(await healthDone(w, body));
       case "GET history": allow(w, "web"); return json(await history(w, url));
       case "POST session/delete": allow(w, "web"); return json(await deleteSession(w, body));
-      case "GET profile": allow(w, "web"); return json({ settings: await loadSettings(w.userId) });
+      case "GET profile": allow(w, "web"); return json({ settings: await loadSettings(w.userId), db: DB_STEPS() });
       case "PUT profile": allow(w, "web"); return json(await putProfile(w, body));
       case "GET tokens": allow(w, "web"); return json(await listTokens(w));
       case "POST token": allow(w, "web"); return json(await createToken(w, body));

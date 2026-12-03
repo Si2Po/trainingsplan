@@ -20,7 +20,7 @@ const LEVELS = {
 
 export async function einstellungen(root) {
   root.append(el("p", { class: "muted" }, "Lade …"));
-  const [{ settings: s }, { tokens }] = await Promise.all([api("profile"), api("tokens")]);
+  const [{ settings: s, db }, { tokens }] = await Promise.all([api("profile"), api("tokens")]);
   root.replaceChildren();
   const out = el("div", { class: "msg" });
 
@@ -32,14 +32,17 @@ export async function einstellungen(root) {
 
   // Training
   const goal = select([1, 2, 3, 4, 5, 6, 7].map((v) => [v, `${v} pro Woche`]), s.weekGoal);
-  const step = select([[1, "1 kg"], [1.25, "1,25 kg"], [2, "2 kg"], [2.5, "2,5 kg"]], s.step);
   const rest = select([60, 75, 90, 105, 120, 135, 150].map((v) => [v, `${v} s`]), s.rest);
 
   // Lasten
   const loadInputs = EXERCISES.filter((e) => e.load).map((e) => {
-    const cur = s.loads[e.id] ?? e.start ?? null;
+    let cur = s.loads[e.id] ?? e.start ?? null;
+    const steps = e.db && db?.[e.db];
+    // Kurzhanteln: nur Gewichte, die es mit den Scheiben gibt
+    if (steps && typeof cur === "number") cur = steps.reduce((b, v) => (Math.abs(v - cur) < Math.abs(b - cur) ? v : b), steps[0]);
     const input = e.load === "band"
       ? select(BANDS.map((b) => [b, b]), cur)
+      : steps ? select(steps.map((v) => [v, `${String(v).replace(".", ",")} kg`]), cur)
       : el("input", { type: "number", min: 0, max: 300, step: 0.25, value: cur ?? "", inputmode: "decimal" });
     return { e, input, before: cur };
   });
@@ -62,7 +65,6 @@ export async function einstellungen(root) {
           method: "PUT",
           body: {
             weekGoal: Number(goal.value),
-            step: Number(step.value),
             rest: Number(rest.value),
             body: { weightKg: num(weight.value), heightCm: num(height.value), age: num(age.value), sex: sex.value || undefined },
             loads,
@@ -86,7 +88,7 @@ export async function einstellungen(root) {
     el("div", { class: "card" },
       el("h2", {}, "Training"),
       field("Wochenziel", goal, "Bouldern zählt mit."),
-      field("Schrittweite Hanteln", step, "Um so viel wird das Gewicht erhöht."),
+      el("p", { class: "muted small" }, "Hanteln: Gewichte gibt es nur in den Stufen, die deine Scheiben hergeben (Stange 2,11 kg + 2,5 / 1,25 / 0,5). Gesteigert wird um eine Stufe, mit Anweisung zum Umstecken."),
       field("Pause nach einem Übungspaar", rest),
     ),
     el("details", { class: "card" },
