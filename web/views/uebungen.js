@@ -6,6 +6,7 @@ import { el } from "../lib.js";
 // In welcher Einheit kommt eine Übung vor (inkl. Leitern)?
 const LADDER = { pullup: ["z_pullup", "z_band_pull"], core: ["c_knee", "c_leg"], plank: ["c_plank", "c_side"], hang: ["z_hang"] };
 function units(id) {
+  if (id === "w_walk" || id === "k_walk") return ["A", "B"]; // Einlaufen (lang) und Walking Pad am Ende
   return Object.entries(PLANS)
     .filter(([, plan]) => plan.some((e) => e.ex === id || (e.ladder && LADDER[e.ladder].includes(id))))
     .map(([t]) => t);

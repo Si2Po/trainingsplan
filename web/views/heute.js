@@ -22,7 +22,7 @@ function setsInMode(preload, mode) {
 
 /** Die Hauptübungen einer Einheit, kurz. */
 const mainOf = (type) =>
-  PLANS[type].filter((e) => e.block === "main").slice(0, 4).map((e) => (e.ladder ? LADDER[e.ladder] : exShort(e.ex))).join(" · ");
+  PLANS[type].filter((e) => e.block === "main").slice(0, 3).map((e) => (e.ladder ? LADDER[e.ladder] : exShort(e.ex))).join(" · ");
 
 function itemLine(it, n) {
   const ex = EX[it.ex];

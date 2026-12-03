@@ -243,7 +243,7 @@ export function training(root, top, r, onDone) {
         it.alts.length ? el("label", { class: "swap" }, "Tauschen",
           el("select", {
             onchange: (e) => { emit(EV.ALT, i, 0, Number(e.target.value)); draw(); },
-          }, [[-1, `${EX[it.ex].short} (geplant)`], ...it.alts.map((a, k) => [k, EX[a.ex].short])].map(([v, label]) =>
+          }, [[-1, "wie geplant"], ...it.alts.map((a, k) => [k, EX[a.ex].short])].map(([v, label]) =>
             el("option", { value: v, selected: v === st.alt[i] }, label)))) : null,
       ),
     );
@@ -339,7 +339,7 @@ export function training(root, top, r, onDone) {
         const dur = rest.dur ??= left;
         restBar.replaceChildren(el("div", { class: "in" },
           el("div", { class: "t" }, clock(left)),
-          el("div", { class: "grow" }, "Pause · danach ", el("b", {}, EX[exOf(nx.item, nx.set)].short), `, Satz ${nx.set + 1}`),
+          el("div", { class: "grow" }, el("small", {}, `Pause · danach Satz ${nx.set + 1}`), el("b", {}, EX[exOf(nx.item, nx.set)].short)),
           el("button", { type: "button", onclick: () => { rest.end -= 15000; update(); } }, "−15"),
           el("button", { type: "button", onclick: () => { rest.end += 15000; rest.dur += 15; update(); } }, "+15"),
           el("button", { type: "button", onclick: () => { rest = null; update(); } }, "Weiter"),

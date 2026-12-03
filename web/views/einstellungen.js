@@ -48,7 +48,7 @@ export async function einstellungen(root) {
   const levelInputs = Object.entries(LEVELS).map(([id, [label, opts]]) => ({ id, label, input: select(opts, s.levels[id] ?? 1) }));
 
   const save = el("button", {
-    type: "button",
+    type: "button", class: "acc",
     onclick: async () => {
       save.disabled = true;
       msg(out, "Speichere …");

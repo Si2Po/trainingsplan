@@ -35,6 +35,9 @@ Persönliche Trainings-App: Die **Pebble Time 2 ist das Hauptgerät**, Web/Handy
 - `watch/src/c/testdata.h` ist erzeugt: `cd server && deno run scripts/watch_testdata.ts > ../watch/src/c/testdata.h`.
 - Test: `pebble build && pebble install --emulator emery`, Knöpfe mit `pebble emu-button --emulator emery click select`, Bild mit `pebble screenshot --emulator emery --no-open x.png`.
 
+## Web-App ansehen
+- `sh tools/vorschau/bauen.sh <scratchpad>`: Kopie der Web-App mit erfundenen Daten (aus dem Logik-Modul) auf Port 8090, Brave headless auf 9333; `python3 cdp.py schritte.txt` macht Bildschirmfotos (Handygröße). `--screenshot` direkt hängt, die Steuerung über den Debug-Port klappt.
+
 ## Regeln
 - Sprache in App und Texten: Deutsch, einfache Wörter.
 - Uhr: Kurzname ≤ 18 Zeichen, Tipp (`cue`) ≤ 40 Zeichen (Tests prüfen das).
