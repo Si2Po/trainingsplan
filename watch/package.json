@@ -33,7 +33,9 @@
       "PLAN",
       "UPS",
       "NOTE",
-      "ERR"
+      "ERR",
+      "RX",
+      "RUN"
     ],
     "resources": {
       "media": []

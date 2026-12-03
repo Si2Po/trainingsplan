@@ -25,6 +25,10 @@ static void schedule(uint32_t ms) {
   if (!s_later) s_later = app_timer_register(ms, later_fire, NULL);
 }
 void comm_sync_later(void) { schedule(LATER_MS); }
+void comm_sync_in(uint32_t ms) {
+  if (s_later) { app_timer_cancel(s_later); s_later = NULL; }
+  schedule(ms);
+}
 
 static void done(CommState st) {
   s_busy = false;
@@ -53,6 +57,7 @@ void comm_sync(int want) {
     dict_write_uint8(it, MESSAGE_KEY_HAVE_WEEK, g_plan.week_done);
   }
   if (s_want >= 0) dict_write_uint8(it, MESSAGE_KEY_WANT, s_want);
+  dict_write_uint16(it, MESSAGE_KEY_RX, rx_count());
   if (app_message_outbox_send() != APP_MSG_OK) { s_again = true; schedule(RETRY_MS); return; }
   s_busy = true;
   s_timeout = app_timer_register(TIMEOUT_MS, timeout_fire, NULL);
@@ -91,6 +96,10 @@ static void on_inbox(DictionaryIterator *it, void *ctx) {
     if (!g_run.active || pid == g_plan.pid) {
       if (plan_set(b, t->length) && s_cb) s_cb(COMM_EV_PLAN, NULL);
     }
+  }
+  if ((t = dict_find(it, MESSAGE_KEY_RUN)) && rx_apply(t->value->data, t->length) >= 0) {
+    if (rx_count() < g_remote.total && rx_count() < MAX_RX) s_again = true; // Rest gleich abholen
+    if (s_cb) s_cb(COMM_EV_RUN, NULL);
   }
   if ((t = dict_find(it, MESSAGE_KEY_UPS)) && s_cb) s_cb(COMM_EV_UPS, t->value->cstring);
   if ((t = dict_find(it, MESSAGE_KEY_NOTE)) && s_cb) s_cb(COMM_EV_MSG, t->value->cstring);

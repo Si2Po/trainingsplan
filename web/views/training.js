@@ -2,7 +2,7 @@
 // Pausen-Timer, Zeit-Timer, Last/Alternative ändern, „Wdh übrig?“, Beenden mit Anstrengung.
 import { EX } from "../data.js";
 import { el, fmtLoad } from "../lib.js";
-import { addEvent, decodeLoad, dropRun, encodeLoad, EV, finishRun, plan, state } from "../run.js";
+import { addEvent, allEvents, decodeLoad, discardRun, encodeLoad, endedElsewhere, EV, finishRun, plan, pushRun, state } from "../run.js";
 import { BANDS } from "../data.js";
 import { TYPES } from "./heute.js";
 import { figure, showInfo } from "../info.js";
@@ -53,7 +53,7 @@ export function training(root, top, r, onDone) {
   let st = state(r);
   const draft = {}; // eingegebene, noch nicht abgehakte Werte: "i.j" → Zahl
   let rpe = 3;
-  let rest = null; // { end, next }
+  let rest = null; // { end, next, from }
   let timer = null; // Zeitübung: { i, j, end, start, phase, max }
 
   // Kopfband (Einheit, Zeit, Sätze) und Pausenleiste bleiben beim Neuzeichnen stehen
@@ -61,9 +61,10 @@ export function training(root, top, r, onDone) {
   const since = el("span");
   const doneN = el("span");
   const bar = el("i");
+  const withWatch = el("span");
   const live = el("div", {},
     el("div", { class: "wrap live" },
-      el("div", {}, el("div", { class: "lbl" }, `${MODE[r.mode]} · `, since),
+      el("div", {}, el("div", { class: "lbl" }, `${MODE[r.mode]} · `, since, withWatch),
         el("h1", { style: `color:${TYPES[r.type][1]}` }, TYPES[r.type][0])),
       el("div", { style: "text-align:right" }, el("div", { class: "big", style: "font-size:52px" }, doneN, el("small", {}, ` / ${total}`)),
         el("div", { class: "lbl" }, "Sätze"))),
@@ -75,7 +76,11 @@ export function training(root, top, r, onDone) {
     el("p", { class: "note", style: "margin-top:0" }, "Zahl eintragen, dann abhaken. Daran richtet sich das nächste Training aus."),
     body, restBar);
   keepAwake(true);
-  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && keepAwake(true));
+  document.addEventListener("visibilitychange", () => {
+    if (!alive || document.visibilityState !== "visible") return;
+    keepAwake(true);
+    sync();
+  });
 
   const exOf = (i, j) => {
     const it = items[i];
@@ -112,6 +117,7 @@ export function training(root, top, r, onDone) {
   function emit(type, i, j, val) {
     addEvent(r, type, i, j, val);
     st = state(r);
+    later();
   }
 
   function nextOpen(fromIdx) {
@@ -124,7 +130,7 @@ export function training(root, top, r, onDone) {
     delete draft[`${i}.${j}`];
     const idx = seq.findIndex((s) => s.item === i && s.set === j);
     const nx = nextOpen(idx);
-    if (nx && seq[idx].rest > 0) rest = { end: Date.now() + seq[idx].rest * 1000, next: nx, warned: false };
+    if (nx && seq[idx].rest > 0) rest = { end: Date.now() + seq[idx].rest * 1000, next: nx, warned: false, from: Math.floor(Date.now() / 1000) };
     else rest = null;
     draw();
   }
@@ -259,10 +265,8 @@ export function training(root, top, r, onDone) {
         btn.disabled = true;
         out.textContent = "Speichere …";
         try {
-          const res = await finishRun(r, rpe);
-          keepAwake(false);
-          clearInterval(loop);
-          showResult(res);
+          stop();
+          showResult(await finishRun(r, rpe));
         } catch (e) {
           out.textContent = e.message;
           out.classList.add("err");
@@ -282,22 +286,24 @@ export function training(root, top, r, onDone) {
         class: "secondary small-btn center", type: "button",
         onclick: () => {
           if (!confirm("Einheit verwerfen? Nichts davon wird gespeichert.")) return;
-          dropRun(); keepAwake(false); clearInterval(loop); onDone();
+          stop(); discardRun(r); onDone();
         },
       }, "Verwerfen"),
     );
   }
 
-  function showResult(res) {
+  function showResult(res, elsewhere = false) {
     top.replaceChildren();
     restBar.hidden = true;
     let content;
-    if (res.queued) content = el("p", {}, "Keine Verbindung. Die Einheit ist auf diesem Gerät gespeichert und wird beim nächsten Öffnen übertragen.");
+    if (res.discarded) content = el("p", {}, "Die Einheit wurde auf einem anderen Gerät verworfen.");
+    else if (res.queued) content = el("p", {}, "Keine Verbindung. Die Einheit ist auf diesem Gerät gespeichert und wird beim nächsten Öffnen übertragen.");
     else if (!res.saved) content = el("p", {}, "Kein Satz geschafft – die Einheit wurde verworfen und zählt nicht.");
     else content = [el("p", {}, "Gut gemacht!"), el("h3", {}, "Fürs nächste Mal"),
       res.ups.length ? el("ul", { class: "ups" }, res.ups.map((u) => el("li", { class: /leichter|mehr Hilfe|wieder mit Band/.test(u) ? "dn" : null }, u)))
         : el("p", { class: "muted" }, "Alles bleibt gleich – weiter so.")];
-    root.replaceChildren(el("div", { class: "card" }, el("h2", {}, res.queued ? "Gespeichert (offline)" : "Gespeichert"), content,
+    const title = res.discarded ? "Verworfen" : res.queued ? "Gespeichert (offline)" : elsewhere ? "Auf der Uhr beendet" : "Gespeichert";
+    root.replaceChildren(el("div", { class: "card" }, el("h2", {}, title), content,
       el("button", { class: "acc wide", type: "button", onclick: onDone }, "Fertig")));
   }
 
@@ -322,8 +328,9 @@ export function training(root, top, r, onDone) {
 
   // ---------- Sekunden-Takt ----------
   function update() {
-    if (!live.isConnected) { clearInterval(loop); keepAwake(false); return; } // anderer Bereich gewählt
-    const started = r.events[0].t * 1000;
+    if (!live.isConnected) { stop(); return; } // anderer Bereich gewählt
+    const started = r.started * 1000;
+    withWatch.textContent = r.watch ? " · mit Uhr" : "";
     since.textContent = `seit ${clock(Math.round((Date.now() - started) / 1000))}`;
     const dc = doneCount();
     doneN.textContent = String(dc);
@@ -371,6 +378,51 @@ export function training(root, top, r, onDone) {
       }
     }
   }
+  // ---------- Abgleich mit der Uhr (über den Server) ----------
+  // Beide Geräte schicken jeden Satz sofort. Die Pause rechnet jedes Gerät aus der Zeit des letzten Satzes,
+  // darum zeigen beide denselben Countdown, egal wo abgehakt wurde.
+  let alive = true, syncing = false, again = false, soon = null, lastSync = 0;
+  async function sync() {
+    if (!alive) return;
+    if (syncing) { again = true; return; }
+    syncing = true;
+    lastSync = Date.now();
+    try {
+      const res = await pushRun(r);
+      if (!alive) return;
+      if (res.end) { stop(); showResult(endedElsewhere(res.end), true); return; }
+      if (res.mode) { stop(); training(root, top, r, onDone); return; } // Uhr läuft mit anderer Stufe
+      if (res.changed) { st = state(r); remoteRest(); draw(); }
+    } catch { /* offline: beim nächsten Mal */ } finally {
+      syncing = false;
+      if (again && alive) { again = false; sync(); }
+    }
+  }
+  function later() { clearTimeout(soon); soon = setTimeout(sync, 700); }
+  // Alle 5 s, solange die Uhr mitmacht; sonst alle 15 s (um zu merken, dass sie dazukommt)
+  const poll = setInterval(() => {
+    if (document.visibilityState === "visible" && Date.now() - lastSync >= (r.watch ? 4500 : 14500)) sync();
+  }, 1000);
+  function stop() {
+    alive = false;
+    clearInterval(loop);
+    clearInterval(poll);
+    clearTimeout(soon);
+    keepAwake(false);
+  }
+
+  /** Letzter Satz kam von der Uhr: Pause von dort übernehmen, laufenden Timer für diesen Satz beenden. */
+  function remoteRest() {
+    const last = allEvents(r).filter((e) => e.type === EV.SET || e.type === EV.SKIP).at(-1);
+    if (!last || !r.remote.includes(last) || (rest && rest.from >= last.t)) return;
+    if (timer && st.val[timer.i][timer.j] !== undefined) timer = null;
+    const idx = seq.findIndex((s) => s.item === last.item && s.set === last.set);
+    const nx = idx >= 0 ? nextOpen(idx) : null;
+    const end = (last.t + (seq[idx]?.rest ?? 0)) * 1000;
+    rest = last.type === EV.SET && nx && end > Date.now() ? { end, next: nx, warned: false, from: last.t } : null;
+  }
+
   const loop = setInterval(update, 500);
   draw();
+  sync();
 }

@@ -15,13 +15,15 @@ Persönliche Trainings-App: Die **Pebble Time 2 ist das Hauptgerät**, Web/Handy
 - `types.ts` Typen · `exercises.ts` Übungsbibliothek · `plan.ts` Pläne A/B, Zeitstufen, Leitern, Pausen (alles als Daten) · `logic.ts` Funktionen · `logic_test.ts` Tests.
 - Reine Funktionen, keine Datenbank, kein Netzwerk. Einstieg: `today()`, `buildSession()`, `buildPreload()`, `evaluate()`, `kcal()`.
 - Plan-Werte (Sätze, Bereiche, Startlasten, Pausen) in `plan.ts` bzw. `exercises.ts` ändern, nicht in `logic.ts`.
-- Tests: `cd server && deno task test`. Imports mit `.ts`-Endung (Deno). Asserts aus `node:assert`.
+- Tests: `cd server && deno task test`. Ohne Deno: Logik-TS mit dem TypeScript aus VS Code übersetzen und `Deno.test` nachbilden (siehe Verlauf, `tools/vorschau/tr.cjs`). Imports mit `.ts`-Endung (Deno). Asserts aus `node:assert`.
 
 ## Server (`server/supabase/`)
 - Supabase-Projekt `ooobavjqffkmwpnwfhcc` (Frankfurt), Zugriff für Claude über den MCP-Server `supabase-training` (`.mcp.json`, nur dieses Projekt).
 - `migrations/` SQL (Tabellen + RLS), `functions/api/index.ts` Edge Function (dünn: Anmeldung, DB, JSON), Logik nur in `functions/_shared/logic/`.
 - `logic/events.ts`: Ereignisse der Uhr → Ergebnisse (`resultsFromEvents`), Items je Stufe (`itemsForMode`), Bytes lesen (`decodeEvents`), Liste in Einheiten/Bouldern zerlegen (`splitLog`).
-- Die Web-App trainiert mit denselben Ereignissen: `POST finish` (fertige Einheit), `POST want` (A/B tauschen).
+- Die Web-App trainiert mit denselben Ereignissen: `POST run` (während des Trainings laufend: eigene Ereignisse hin, die der Uhr zurück; FINISH/discard beendet), `POST want` (A/B tauschen). `POST finish` nur noch für alte Warteschlangen.
+- **Gemeinsame Einheit (Uhr + Handy parallel):** `active_session.session.run` (pid, mode, started_at, starts[], web[], end). Uhr-Ereignisse bleiben in `active_session.events`. Beim Abschluss mischt `mergeShared` beide Listen nach Zeit (später gewinnt). Die Uhr bekommt im Sync `RUN` (Bytes, `encodeRun`) mit den Handy-Ereignissen ab `rx`. Pause rechnet jedes Gerät aus der Zeit des letzten Satzes.
+- `active_session.rev`: Schreiben nur mit passender Nummer (`saveActive` + `retry`), weil Uhr und Handy gleichzeitig schreiben.
 - Die Uhr spricht nur `POST sync` (Ereignis-Bytes rein; ACK, Vorab-Einheit, Änderungen raus). START-Ereignis trägt die pid (darum pid ≤ 32767).
 - `api` läuft mit `verify_jwt = false` und prüft selbst: Web per Login-JWT, Uhr/Kurzbefehl per `X-Device-Token` (in der DB nur SHA-256).
 - Vorab-Einheiten liegen in `active_session.session.preloads` (nach `pid`), damit `finish` auch mit einer älteren Vorab-Einheit der Uhr klappt. Vergleich mit `stable()` (jsonb ordnet Schlüssel um).

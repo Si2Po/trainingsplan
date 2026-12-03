@@ -2,7 +2,7 @@
 // Übungsliste, Training starten, Bouldern eintragen.
 import { EX, PLANS } from "../data.js";
 import { api, berlinDay, cachedApi, dropCache, el, exShort, fmtLoad, msg } from "../lib.js";
-import { flushQueue, getRun, queued, startRun } from "../run.js";
+import { flushQueue, getRun, joinRun, queued, startRun } from "../run.js";
 import { infoLink } from "../info.js";
 import { training } from "./training.js";
 import { showDay } from "./verlauf.js";
@@ -210,9 +210,11 @@ function page(t) {
     q ? el("div", { class: "card row sp", style: "border-color:var(--BO)" },
       el("div", {}, el("h3", {}, "Noch nicht übertragen"), el("div", { class: "muted small" }, `${q} Einheit${q > 1 ? "en warten" : " wartet"} auf Internet.`)),
       el("button", { class: "small-btn", type: "button", onclick: async () => { await flushQueue(); changed(); } }, "Jetzt senden")) : null,
-    t.running ? el("div", { class: "card", style: "border-color:var(--A)" }, el("h3", {}, "Läuft auf der Uhr"),
-      el("div", { class: "muted small" }, `${MODES.find(([m]) => m === t.running.mode)?.[1]} · seit ${
-        new Date(t.running.started_at * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} Uhr`)) : null,
+    t.running ? el("div", { class: "card row sp", style: "border-color:var(--A)" },
+      el("div", {}, el("h3", {}, "Läuft auf der Uhr"),
+        el("div", { class: "muted small" }, `${MODES.find(([m]) => m === t.running.mode)?.[1]} · seit ${
+          new Date(t.running.started_at * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} Uhr`)),
+      el("button", { class: "acc", type: "button", onclick: () => { joinRun(t); redraw(); } }, "Hier mitmachen")) : null,
     el("div", { class: "card" },
       el("div", { class: "row sp", style: "margin-bottom:12px" }, el("h2", { style: "margin:0" }, "Nächste Einheit"),
         el("span", { class: "muted small" }, `Tippen zum Tauschen`)),
@@ -222,7 +224,7 @@ function page(t) {
       el("div", { class: "row", style: "margin:16px 0 6px" }, el("span", { class: "small muted" }, "Zeit heute"), el("div", { class: "seg" }, modeBtns)),
       list,
       el("button", { class: "acc wide", type: "button", onclick: () => { startRun(t, mode); redraw(); } }, "Training starten"),
-      el("p", { class: "note", style: "text-align:center;margin:10px 0 0" }, "Oder auf der Uhr starten – beides zählt gleich."),
+      el("p", { class: "note", style: "text-align:center;margin:10px 0 0" }, "Uhr und Handy laufen gemeinsam: Sätze kannst du auf beiden abhaken."),
     ),
     boulderCard(),
   ].filter(Boolean);

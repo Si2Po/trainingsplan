@@ -1,6 +1,6 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert";
 import { buildPreload, evaluate, type SessionItem, withDefaults } from "./logic.ts";
-import { decodeEvents, EV, hasWork, itemsForMode, mergeEvents, resultsFromEvents, splitLog, type WatchEvent } from "./events.ts";
+import { decodeEvents, encodeEvents, encodeRun, EV, hasWork, itemsForMode, mergeEvents, mergeShared, resultsFromEvents, RUN_ENDED, splitLog, type WatchEvent } from "./events.ts";
 import { encodeLoad } from "./watchformat.ts";
 
 const p = buildPreload("A", withDefaults());
@@ -96,4 +96,27 @@ Deno.test("Leere Einheit: nichts geschafft, nur übersprungen", () => {
   assertEquals(hasWork(resultsFromEvents(p, "normal", [ev(EV.START)]).results), false);
   assertEquals(hasWork(resultsFromEvents(p, "normal", [ev(EV.START), ev(EV.SKIP, g, 0)]).results), false);
   assertEquals(hasWork(resultsFromEvents(p, "normal", [ev(EV.START), ev(EV.SET, g, 0, 10)]).results), true);
+});
+
+Deno.test("Uhr und Handy gemeinsam: nach Zeit gemischt, später gewinnt, ein START", () => {
+  const g = idx("b_goblet");
+  const at = (seq: number, type: number, item: number, set: number, val: number, t: number): WatchEvent =>
+    ({ seq, type, item, set, val, t });
+  const watch = [at(1, EV.START, 1, 0, p.pid ?? 7, 100), at(2, EV.SET, g, 0, 12, 200), at(3, EV.SET, g, 1, 9, 400)];
+  const phone = [at(1, EV.START, 1, 0, 7, 90), at(2, EV.SET, g, 1, 10, 300), at(3, EV.SET, g, 2, 8, 500)];
+  const seg = mergeShared({ pid: 7, mode: "normal", startedAt: 90 }, [watch, phone], { at: 600, rpe: 4 });
+  assertEquals(seg.events.map((e) => e.type), [EV.START, EV.SET, EV.SET, EV.SET, EV.SET, EV.FINISH]);
+  assertEquals(seg.events.map((e) => e.seq), [0, 1, 2, 3, 4, 5]);
+  const r = resultsFromEvents(p, "normal", seg.events).results.find((x) => x.key === "b_goblet")!;
+  assertEquals(r.done.slice(0, 3), [12, 9, 8]); // Satz 2: Uhr (t 400) nach Handy (t 300)
+  assertEquals(splitLog(seg.events).sessions[0].rpe, 4);
+});
+
+Deno.test("Bytes für die Uhr: Ereignisse hin und zurück, Kopf der gemeinsamen Einheit", () => {
+  const evs: WatchEvent[] = [{ seq: 3, type: EV.LOAD, item: 2, set: 1, val: -2, t: 1_765_000_123 }];
+  assertEquals(decodeEvents(encodeEvents(evs)), evs);
+  const b = encodeRun({ pid: 300, mode: "lang", startedAt: 1_765_000_000, flags: RUN_ENDED }, [...evs, ...evs, ...evs], 1, 1);
+  assertEquals(b.slice(0, 5), [1, 300 & 255, 300 >> 8, 2, RUN_ENDED]);
+  assertEquals([b[9], b[11], b[13]], [3, 1, 1]); // gesamt, ab, n
+  assertEquals(decodeEvents(b.slice(14)), evs);
 });

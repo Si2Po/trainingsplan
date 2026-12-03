@@ -33,7 +33,9 @@ static bool s_cd_run;
 static time_t s_cd_end, s_cd_begin;
 // Pause
 static time_t s_rest_end;
+static time_t s_rest_from; // Zeit des Satzes, nach dem die Pause läuft (auch vom Handy)
 static bool s_rest_warned;
+static time_t s_last_poll;
 // Ende, Bouldern, Last
 static uint8_t s_rpe = 3;
 static int s_bo_field, s_bo_day, s_bo_min = 90, s_bo_rpe = 3;
@@ -51,6 +53,9 @@ static int s_swap_want = -1;
 static bool s_discarded;  // beendet ohne einen geschafften Satz: Server verwirft die Einheit
 
 static const char *MODE_NAMES[] = { "Kurz", "Normal", "Lang" };
+
+#define POLL_PHONE_S 15  // Handy macht mit: so oft nachsehen
+#define POLL_ALONE_S 60  // sonst (um zu merken, dass das Handy dazukommt)
 
 static void go_step(void);
 static void go_end(void);
@@ -145,6 +150,7 @@ static void resolve(int16_t v) {
   ev_add(skip ? EV_SKIP : EV_SET, item, set, skip ? 0 : v);
   run_replay();
   s_rest_end = skip ? 0 : time(NULL) + rest;
+  s_rest_from = time(NULL);
   s_rest_warned = false;
   const ItemDef *it = &g_plan.items[item];
   if (!skip && reps && (it->flags & IF_ASK_RIR) && set == item_last_set_in_seq(item) && g_run.rir[item] < 0) {
@@ -649,6 +655,12 @@ static void time_done(int16_t v) {
 
 static void tick(struct tm *t, TimeUnits u) {
   time_t now = time(NULL);
+  // Gemeinsame Einheit: Stand vom Handy holen (öfter, wenn das Handy gerade mitmacht)
+  if (g_run.active && comm_state() != COMM_BUSY &&
+      now - s_last_poll >= ((g_remote.flags & RUN_PHONE) ? POLL_PHONE_S : POLL_ALONE_S)) {
+    s_last_poll = now;
+    comm_sync(-1);
+  }
   switch (s_scr) {
     case SCR_REST: {
       int remain = s_rest_end - now;
@@ -844,9 +856,85 @@ static void click_config(void *c) {
 /* ---------- Sync ---------- */
 
 static void on_event(uint8_t type) {
-  // Abschluss und Bouldern sofort hochladen, Sätze gesammelt (Akku)
+  // Abschluss und Bouldern sofort hochladen. Während einer Einheit Sätze nach kurzer Pause
+  // (das Handy soll sie gleich sehen), sonst gesammelt (Akku).
   if (type == EV_FINISH || type == EV_BOULDER) comm_sync(-1);
+  else if (g_run.active) { s_last_poll = time(NULL); comm_sync_in(1500); }
   else comm_sync_later();
+}
+
+/* Pause nach dem jüngsten Satz vom Handy übernehmen. true = es gab einen neuen. */
+static bool remote_rest(void) {
+  Event e;
+  bool remote;
+  if (!run_last_set(&e, &remote) || !remote || (time_t)e.t <= s_rest_from) return false;
+  int rest = 0;
+  const ModeDef *md = plan_mode();
+  for (int i = 0; i < md->n; i++)
+    if (md->steps[i].item == e.item && md->steps[i].set == e.set) rest = md->steps[i].rest;
+  s_rest_from = e.t;
+  s_rest_end = e.type == EV_SET ? (time_t)e.t + rest : 0;
+  s_rest_warned = s_rest_end - time(NULL) <= 10;
+  return true;
+}
+
+/* Neuer Stand der gemeinsamen Einheit vom Server. */
+static void on_run(void) {
+  if (!g_remote.known || !g_plan.ok || !ev_all_acked()) return; // erst, wenn der Server alles von hier hat
+  if (g_remote.flags & RUN_ENDED) {
+    if (!g_run.active) return;
+    // Am Handy beendet oder verworfen: hier ebenfalls abschließen (Server kennt das Ergebnis schon)
+    s_ups_new = false;
+    s_discarded = (g_remote.flags & RUN_DISCARDED) || !run_any_done();
+    s_tm_phase = 0;
+    s_cd_run = false;
+    run_finish(0);
+    hr_period(false);
+    s_scr = SCR_SAVED;
+    vibes_short_pulse();
+    toast(s_discarded ? "Am Handy verworfen" : "Am Handy beendet");
+    return;
+  }
+  if (!g_run.active) {
+    if (g_remote.pid != (uint16_t)(g_plan.pid & 0x7fff)) return;
+    // Läuft am Handy: mitmachen
+    run_join(g_remote.mode, g_remote.start);
+    s_sel_mode = g_run.mode;
+    s_rpe = 3;
+    s_rest_from = 0;
+    remote_rest();
+    hr_period(true);
+    s_last_poll = time(NULL);
+    if (s_scr == SCR_TODAY) {
+      vibes_short_pulse();
+      toast("Läuft am Handy – mitmachen");
+      after_set();
+    }
+    return;
+  }
+  // Läuft hier und am Handy: Stand übernehmen
+  int cur_item = s_item, cur_set = s_set;
+  run_replay();
+  bool fresh = remote_rest();
+  bool cur_done = g_run.val[cur_item][cur_set] != V_OPEN;
+  switch (s_scr) {
+    case SCR_TIME:
+      if (s_tm_phase && !cur_done) break; // Timer läuft hier: nicht stören
+      s_tm_phase = 0;
+      if (fresh || cur_done) after_set();
+      break;
+    case SCR_CARDIO:
+      if (s_cd_run && !cur_done) break;
+      s_cd_run = false;
+      if (fresh || cur_done) after_set();
+      break;
+    case SCR_SET:
+      if (fresh || cur_done) after_set();
+      break;
+    case SCR_REST:
+      if (s_rest_end <= time(NULL)) go_step();
+      break;
+  }
 }
 
 static void on_comm(CommEvent ev, const char *text) {
@@ -857,6 +945,9 @@ static void on_comm(CommEvent ev, const char *text) {
         s_swap_want = -1;
         s_manual = false;
       }
+      break;
+    case COMM_EV_RUN:
+      on_run();
       break;
     case COMM_EV_UPS:
       snprintf(s_ups, sizeof(s_ups), "%s", text);

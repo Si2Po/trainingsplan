@@ -38,6 +38,7 @@ function sync(p) {
   }
   var body = { events: p.EVENTS || [], want: p.WANT };
   if (p.HAVE_PID) body.have = { pid: p.HAVE_PID, week: p.HAVE_WEEK };
+  if (p.RX !== undefined) body.rx = p.RX; // gemeinsame Einheit: so viele Handy-Ereignisse hat die Uhr
   post('sync', body, token, function (status, r) {
     if (status !== 200) {
       send({ ERR: status === 401 ? 'Schlüssel ungültig. Uhr in den Einstellungen neu verbinden.'
@@ -48,6 +49,7 @@ function sync(p) {
     if (r.plan) m.PLAN = r.plan;
     if (r.ups) m.UPS = r.ups;
     if (r.note) m.NOTE = r.note;
+    if (r.run) m.RUN = r.run;
     send(m);
   });
 }

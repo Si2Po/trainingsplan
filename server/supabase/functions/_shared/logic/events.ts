@@ -194,3 +194,72 @@ export function splitLog(events: WatchEvent[]): { sessions: LogSession[]; boulde
 export function hasWork(results: ItemResult[]): boolean {
   return results.some((r) => r.done.some((v) => v != null));
 }
+
+// ---------- Gemeinsame Einheit (Uhr und Handy gleichzeitig) ----------
+
+/** Ereignisse, die den Stand einer Einheit ändern (ohne START, HR, FINISH). */
+const BODY_TYPES: number[] = [EV.SET, EV.SKIP, EV.RIR, EV.LOAD, EV.ALT];
+export const bodyOf = (evs: WatchEvent[]): WatchEvent[] =>
+  evs.filter((e) => BODY_TYPES.includes(e.type)).sort((a, b) => a.seq - b.seq);
+
+/**
+ * Eine Einheit, an der mehrere Geräte mitgemacht haben, als eine Ereignis-Liste:
+ * alle Listen nach Zeit gemischt (bei gleicher Zeit zählt die Reihenfolge der Listen),
+ * neu nummeriert, mit einem START am Anfang und FINISH am Ende. Später gewinnt.
+ */
+export function mergeShared(
+  run: { pid: number; mode: Mode; startedAt: number },
+  lists: WatchEvent[][],
+  fin: { at: number; rpe?: number; hr?: { avg: number; max: number } },
+): LogSession {
+  const all = lists
+    .flatMap((l, src) => bodyOf(l).map((e) => ({ e, src })))
+    .sort((a, b) => a.e.t - b.e.t || a.src - b.src || a.e.seq - b.e.seq);
+  const events: WatchEvent[] = [
+    { seq: 0, type: EV.START, item: Math.max(0, MODE_BY_NUM.indexOf(run.mode)), set: 0, val: run.pid, t: run.startedAt },
+    ...all.map(({ e }, k) => ({ ...e, seq: k + 1 })),
+    { seq: all.length + 1, type: EV.FINISH, item: 0, set: 0, val: fin.rpe ?? 0, t: fin.at },
+  ];
+  return { ...run, finishedAt: fin.at, rpe: fin.rpe, hr: fin.hr, events };
+}
+
+/** Ereignisse als Bytes (Gegenstück zu decodeEvents). */
+export function encodeEvents(evs: WatchEvent[]): number[] {
+  const b = new Uint8Array(evs.length * EVENT_BYTES);
+  const v = new DataView(b.buffer);
+  evs.forEach((e, k) => {
+    const o = k * EVENT_BYTES;
+    v.setUint16(o, e.seq & 0xffff, true);
+    b[o + 2] = e.type;
+    b[o + 3] = e.item;
+    b[o + 4] = e.set;
+    v.setInt16(o + 6, e.val, true);
+    v.setUint32(o + 8, e.t >>> 0, true);
+  });
+  return Array.from(b);
+}
+
+export const RUN_ENDED = 1;
+export const RUN_DISCARDED = 2;
+export const RUN_PHONE = 4; // Handy war gerade aktiv (Uhr fragt dann öfter nach)
+export const RUN_HEADER = 13;
+/** Stand der gemeinsamen Einheit für die Uhr (siehe comm.c):
+ *  Version 1, pid u16, Stufe u8, Flags u8, Start u32, Anzahl gesamt u16, ab u16, n u8, dann n × 12 Bytes. */
+export function encodeRun(
+  run: { pid: number; mode: Mode; startedAt: number; flags: number },
+  remote: WatchEvent[],
+  from: number,
+  max: number,
+): number[] {
+  const part = remote.slice(from, from + max);
+  const h = new Uint8Array(RUN_HEADER);
+  const v = new DataView(h.buffer);
+  h[0] = 1;
+  v.setUint16(1, run.pid, true);
+  h[3] = Math.max(0, MODE_BY_NUM.indexOf(run.mode));
+  h[4] = run.flags;
+  v.setUint32(5, run.startedAt >>> 0, true);
+  v.setUint16(9, remote.length, true);
+  v.setUint16(11, from, true);
+  return [...h, part.length, ...encodeEvents(part)];
+}

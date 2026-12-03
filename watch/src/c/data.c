@@ -2,6 +2,10 @@
 
 Plan g_plan;
 Run g_run;
+Remote g_remote;
+
+static Event s_rx[MAX_RX]; // Ereignisse vom Handy (gemeinsame Einheit), in Server-Reihenfolge
+static uint16_t s_rx_n;
 
 static Event s_ev[MAX_EVENTS];
 static uint16_t s_nev;
@@ -228,7 +232,17 @@ void ev_ack(uint16_t seq) {
   store_save_state();
 }
 
+static bool ev_add_at(uint8_t type, uint8_t item, uint8_t set, int16_t val, uint32_t t);
 bool ev_add(uint8_t type, uint8_t item, uint8_t set, int16_t val) {
+  return ev_add_at(type, item, set, val, (uint32_t)time(NULL));
+}
+
+bool ev_all_acked(void) {
+  uint16_t first;
+  return ev_unsent(&first) == 0;
+}
+
+static bool ev_add_at(uint8_t type, uint8_t item, uint8_t set, int16_t val, uint32_t t) {
   ev_make_room();
   if (s_nev >= MAX_EVENTS) return false;
   Event *e = &s_ev[s_nev++];
@@ -238,7 +252,7 @@ bool ev_add(uint8_t type, uint8_t item, uint8_t set, int16_t val) {
   e->set = set;
   e->pad = 0;
   e->val = val;
-  e->t = (uint32_t)time(NULL);
+  e->t = t;
   ev_save_chunk((s_nev - 1) / EV_PER_KEY);
   store_save_state();
   if (g_on_event) g_on_event(type);
@@ -274,6 +288,23 @@ static void run_cursor(void) {
   g_run.cursor = i;
 }
 
+static void run_apply(const Event *e) {
+  if (e->item >= MAX_ITEMS) return;
+  switch (e->type) {
+    case EV_SET:  if (e->set < MAX_SETS) g_run.val[e->item][e->set] = e->val; break;
+    case EV_SKIP: if (e->set < MAX_SETS) g_run.val[e->item][e->set] = V_SKIP; break;
+    case EV_RIR:  g_run.rir[e->item] = e->val; break;
+    case EV_LOAD: g_run.load[e->item] = e->val; break;
+    case EV_ALT:  g_run.alt[e->item] = e->val; g_run.load[e->item] = LOAD_NONE; break;
+  }
+}
+
+/* Gehören die Handy-Ereignisse zur laufenden Einheit (gleiche Vorab-Einheit)? */
+static bool rx_mine(int start) {
+  return start >= 0 && g_remote.known && g_remote.pid == (uint16_t)s_ev[start].val;
+}
+
+/* Stand aus den Ereignissen: eigene und die vom Handy, nach Zeit gemischt (später gewinnt). */
 void run_replay(void) {
   run_reset();
   int start = ev_run_start();
@@ -285,22 +316,73 @@ void run_replay(void) {
   g_run.mode = s_ev[start].item < MODE_COUNT ? s_ev[start].item : MODE_NORMAL;
   g_run.type = s_ev[start].set;
   g_run.start = (time_t)s_ev[start].t;
-  for (int i = start + 1; i < s_nev; i++) {
-    const Event *e = &s_ev[i];
-    if (e->item >= MAX_ITEMS) continue;
-    switch (e->type) {
-      case EV_SET:  if (e->set < MAX_SETS) g_run.val[e->item][e->set] = e->val; break;
-      case EV_SKIP: if (e->set < MAX_SETS) g_run.val[e->item][e->set] = V_SKIP; break;
-      case EV_RIR:  g_run.rir[e->item] = e->val; break;
-      case EV_LOAD: g_run.load[e->item] = e->val; break;
-      case EV_ALT:  g_run.alt[e->item] = e->val; g_run.load[e->item] = LOAD_NONE; break;
-    }
+  int nrx = 0;
+  if (rx_mine(start)) {
+    nrx = s_rx_n;
+    if (g_remote.mode < MODE_COUNT) g_run.mode = g_remote.mode;
+    if (g_remote.start < (uint32_t)g_run.start) g_run.start = g_remote.start;
+  }
+  int i = start + 1, k = 0;
+  while (i < s_nev || k < nrx) {
+    if (k >= nrx || (i < s_nev && s_ev[i].t <= s_rx[k].t)) run_apply(&s_ev[i++]);
+    else run_apply(&s_rx[k++]);
   }
   run_cursor();
 }
 
+bool run_last_set(Event *out, bool *remote) {
+  int start = ev_run_start();
+  if (start < 0) return false;
+  const Event *best = NULL;
+  bool rem = false;
+  for (int i = start + 1; i < s_nev; i++)
+    if (s_ev[i].type == EV_SET || s_ev[i].type == EV_SKIP) best = &s_ev[i];
+  if (rx_mine(start)) {
+    for (int k = 0; k < s_rx_n; k++)
+      if ((s_rx[k].type == EV_SET || s_rx[k].type == EV_SKIP) && (!best || s_rx[k].t > best->t)) {
+        best = &s_rx[k];
+        rem = true;
+      }
+  }
+  if (!best) return false;
+  *out = *best;
+  *remote = rem;
+  return true;
+}
+
+void run_join(uint8_t mode, uint32_t start) {
+  g_run.hr_sum = g_run.hr_n = g_run.hr_max = 0;
+  ev_add_at(EV_START, mode, g_plan.type, (int16_t)(g_plan.pid & 0x7fff), start);
+  run_replay();
+}
+
+uint16_t rx_count(void) { return s_rx_n; }
+
+/* RUN: Version 1, pid u16, Stufe, Flags, Start u32, gesamt u16, ab u16, n, dann n × 12 Bytes (wie Event). */
+int rx_apply(const uint8_t *b, uint16_t len) {
+  if (len < 14 || b[0] != 1) return -1;
+  uint16_t pid = b[1] | (b[2] << 8);
+  uint32_t start = b[5] | (b[6] << 8) | (b[7] << 16) | ((uint32_t)b[8] << 24);
+  uint16_t total = b[9] | (b[10] << 8), from = b[11] | (b[12] << 8);
+  uint8_t n = b[13];
+  if (len < 14 + n * sizeof(Event)) return -1;
+  if (!g_remote.known || g_remote.pid != pid || g_remote.start != start) s_rx_n = 0; // andere Einheit
+  g_remote = (Remote){ true, pid, total, b[3], b[4], start };
+  int added = 0;
+  for (int j = 0; j < n; j++) {
+    int idx = from + j;
+    if (idx < s_rx_n) continue;             // schon da
+    if (idx > s_rx_n || s_rx_n >= MAX_RX) break; // Lücke oder voll
+    memcpy(&s_rx[s_rx_n++], b + 14 + j * sizeof(Event), sizeof(Event));
+    added++;
+  }
+  return added;
+}
+
 void run_start(uint8_t mode) {
   g_run.hr_sum = g_run.hr_n = g_run.hr_max = 0;
+  g_remote.known = false; // neue Einheit: Stand vom Handy kommt mit dem nächsten Sync
+  s_rx_n = 0;
   ev_add(EV_START, mode, g_plan.type, (int16_t)(g_plan.pid & 0x7fff));
   run_replay();
 }

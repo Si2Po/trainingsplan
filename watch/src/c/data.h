@@ -110,8 +110,21 @@ typedef struct {
   uint8_t hr_max;
 } Run;
 
+/* Gemeinsame Einheit: Stand vom Server (das Handy macht mit). Nur im RAM, kommt nach dem Start neu. */
+#define MAX_RX 80
+#define RUN_ENDED 1      // woanders beendet
+#define RUN_DISCARDED 2  // woanders verworfen
+#define RUN_PHONE 4      // Handy war gerade eben aktiv
+typedef struct {
+  bool known;
+  uint16_t pid, total;
+  uint8_t mode, flags;
+  uint32_t start;
+} Remote;
+
 extern Plan g_plan;
 extern Run g_run;
+extern Remote g_remote;
 
 /* Plan */
 bool plan_parse(const uint8_t *b, uint16_t len, Plan *p);
@@ -129,6 +142,7 @@ int item_last_set_in_seq(int item); // letzter Satz des Items im Ablauf der Stuf
 
 /* Ereignisse */
 bool ev_add(uint8_t type, uint8_t item, uint8_t set, int16_t val);
+bool ev_all_acked(void); // der Server hat alles, was die Uhr weiß
 uint16_t ev_count(void);
 const Event *ev_get(uint16_t i);
 uint16_t ev_unsent(uint16_t *first); // Anzahl noch nicht bestätigter Ereignisse ab Index *first
@@ -140,6 +154,12 @@ void run_start(uint8_t mode);
 void run_replay(void);
 const Step *run_step(void); // NULL = fertig
 void run_finish(uint8_t rpe);
+void run_join(uint8_t mode, uint32_t start); // bei einer Einheit mitmachen, die am Handy läuft
+bool run_last_set(Event *out, bool *remote); // jüngster Satz (abgehakt/ausgelassen), von hier oder vom Handy
+
+/* Gemeinsame Einheit */
+int rx_apply(const uint8_t *b, uint16_t len); // Antwort RUN lesen; Anzahl neuer Ereignisse, -1 = unlesbar
+uint16_t rx_count(void);
 
 /* Speicher */
 void store_load(void);

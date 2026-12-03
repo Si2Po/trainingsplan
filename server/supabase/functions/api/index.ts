@@ -22,12 +22,19 @@ import {
   withDefaults,
 } from "../_shared/logic/logic.ts";
 import {
+  bodyOf,
   decodeEvents,
+  encodeRun,
+  EV,
   hasWork,
   itemsForMode,
   type LogSession,
   mergeEvents,
+  mergeShared,
   resultsFromEvents,
+  RUN_DISCARDED,
+  RUN_ENDED,
+  RUN_PHONE,
   splitLog,
   type WatchEvent,
 } from "../_shared/logic/events.ts";
@@ -148,17 +155,108 @@ interface Active {
   current: number;
   preloads: Record<string, Preload>;
   order?: number[]; // pids der Vorab-Einheiten, älteste zuerst (Objekt-Schlüssel haben keine feste Reihenfolge)
-  started?: { pid: number; mode: Mode; started_at: number };
   want?: HomeType; // A/B getauscht, gilt bis eine Einheit abgeschlossen ist
+  run?: SharedRun; // laufende (oder gerade beendete) Einheit, an der Uhr und Handy gemeinsam arbeiten
 }
 
-async function loadActive(userId: string): Promise<{ s: Active | null; events: WatchEvent[] }> {
-  const row = check(await db.from("active_session").select("session, events").eq("user_id", userId).maybeSingle());
-  return { s: (row?.session as Active) ?? null, events: (row?.events as WatchEvent[]) ?? [] };
+/** Eine Einheit, an der Uhr und Handy gleichzeitig mitmachen können.
+ *  Die Ereignisse der Uhr liegen in active_session.events (wie bisher), die des Handys hier in `web`. */
+interface SharedRun {
+  pid: number;
+  mode: Mode;
+  started_at: number;
+  starts: number[]; // START-Zeiten der Geräte, die zu dieser Einheit gehören
+  web: WatchEvent[];
+  last: number; // letzte Aktivität (Unix-Sekunden)
+  seen?: number; // letzte Anfrage vom Handy
+  end?: { at: number; saved: boolean; ups: string[]; discarded?: boolean };
 }
 
-async function saveActive(userId: string, s: Active, events: WatchEvent[]) {
-  check(await db.from("active_session").upsert({ user_id: userId, session: s, events }));
+interface Loaded {
+  s: Active | null;
+  events: WatchEvent[];
+  rev: number | null; // null = noch keine Zeile
+}
+
+async function loadActive(userId: string): Promise<Loaded> {
+  const row = check(
+    await db.from("active_session").select("session, events, rev").eq("user_id", userId).maybeSingle(),
+  );
+  return {
+    s: (row?.session as Active) ?? null,
+    events: (row?.events as WatchEvent[]) ?? [],
+    rev: row ? (row.rev as number) ?? 0 : null,
+  };
+}
+
+/** Speichern nur, wenn seit dem Laden niemand anders geschrieben hat (Uhr und Handy gleichzeitig).
+ *  false = Konflikt, der Aufrufer lädt neu und rechnet noch einmal. */
+async function saveActive(userId: string, rev: number | null, s: Active, events: WatchEvent[]): Promise<boolean> {
+  if (rev == null) {
+    const r = await db.from("active_session").insert({ user_id: userId, session: s, events, rev: 1 });
+    if ((r.error as { code?: string } | null)?.code === "23505") return false;
+    check(r);
+    return true;
+  }
+  const rows = check(
+    await db.from("active_session")
+      .update({ session: s, events, rev: rev + 1, updated_at: new Date().toISOString() })
+      .eq("user_id", userId).eq("rev", rev).select("rev"),
+  );
+  return rows.length > 0;
+}
+
+const CONFLICT = Symbol("conflict");
+/** Lesen–Rechnen–Schreiben wiederholen, bis kein anderes Gerät dazwischen geschrieben hat. */
+async function retry<T>(fn: () => Promise<T | typeof CONFLICT>): Promise<T> {
+  for (let i = 0; i < 6; i++) {
+    const r = await fn();
+    if (r !== CONFLICT) return r as T;
+    await new Promise((ok) => setTimeout(ok, 50 + Math.random() * 150));
+  }
+  throw new HttpError(503, "Server beschäftigt, gleich noch einmal");
+}
+
+const nowSec = () => Math.floor(Date.now() / 1000);
+const RUN_IDLE_SEC = 3 * 3600; // so lange ohne Eingabe gilt eine Einheit als liegengelassen
+
+function runOpen(run: SharedRun | undefined, now = nowSec()): run is SharedRun {
+  return !!run && !run.end && now - run.last < RUN_IDLE_SEC && now - run.started_at < RUN_MAX_SEC;
+}
+const runHas = (run: SharedRun | undefined, pid: number, start: number) =>
+  !!run && run.pid === pid && run.starts.includes(start);
+
+/** Ein Gerät startet (oder meldet) eine Einheit: mitmachen, wenn dieselbe Vorab-Einheit schon läuft,
+ *  sonst neue gemeinsame Einheit. Verändert s.run. */
+function joinRun(s: Active, pid: number, mode: Mode, start: number, now = nowSec()): SharedRun {
+  if (runHas(s.run, pid, start)) return s.run!;
+  if (runOpen(s.run, now) && s.run.pid === pid) {
+    s.run.starts.push(start);
+    return s.run;
+  }
+  s.run = { pid, mode, started_at: start, starts: [start], web: [], last: now };
+  return s.run;
+}
+
+/** Offene Einheit der Uhr in den gespeicherten Ereignissen (nur die laufende bleibt liegen). */
+function watchOpen(events: WatchEvent[]): LogSession | undefined {
+  const last = splitLog(events).sessions.at(-1);
+  return last && last.finishedAt == null ? last : undefined;
+}
+
+/** Gemeinsame Einheit abschließen: Ereignisse von Uhr und Handy mischen und wie gewohnt auswerten. */
+async function endShared(
+  userId: string,
+  s: Active,
+  run: SharedRun,
+  watchEvents: WatchEvent[],
+  fin: { at: number; rpe?: number; hr?: { avg: number; max: number } },
+): Promise<string[] | "empty" | null> {
+  const seg = mergeShared({ pid: run.pid, mode: run.mode, startedAt: run.started_at }, [watchEvents, run.web], fin);
+  const r = await finishSession(userId, s, seg);
+  run.end = { at: fin.at, saved: Array.isArray(r), ups: Array.isArray(r) ? r : [] };
+  if (Array.isArray(r)) s.want = undefined;
+  return r;
 }
 
 const KEEP_PRELOADS = 8;
@@ -174,31 +272,23 @@ function newPid(used: Record<string, unknown>): number {
 
 /** Vorschlag + Vorab-Einheit. Während einer laufenden Einheit bleibt deren Vorab-Einheit. */
 async function buildToday(userId: string) {
-  const [settings, history, { s, events }] = await Promise.all([
-    loadSettings(userId),
-    loadHistory(userId),
-    loadActive(userId),
-  ]);
-  const t = today(settings, history, berlinDay(), s?.want);
-
-  let pid: number;
-  let preload: Preload;
-  const running = !!s?.started && Date.now() / 1000 - s.started.started_at < RUN_MAX_SEC &&
-    !!s.preloads[String(s.started.pid)];
-  if (running) {
-    pid = s!.started!.pid;
-    preload = s!.preloads[String(pid)];
-  } else {
-    preload = t.preload;
+  const [settings, history] = await Promise.all([loadSettings(userId), loadHistory(userId)]);
+  const { t, s, pid, preload, running } = await retry(async () => {
+    const { s, events, rev } = await loadActive(userId);
+    const t = today(settings, history, berlinDay(), s?.want);
+    const running = runOpen(s?.run) && !!s.preloads[String(s.run.pid)];
+    if (running) return { t, s, pid: s!.run!.pid, preload: s!.preloads[String(s!.run!.pid)], running };
+    const preload = t.preload;
     const same = !!s && stable(s.preloads[String(s.current)]) === stable(preload);
-    pid = same ? s!.current : newPid(s?.preloads ?? {});
+    const pid = same ? s!.current : newPid(s?.preloads ?? {});
     if (!same) {
       const preloads = { ...(s?.preloads ?? {}), [String(pid)]: preload };
       const order = [...(s?.order ?? Object.keys(s?.preloads ?? {}).map(Number)), pid];
       while (order.length > KEEP_PRELOADS) delete preloads[String(order.shift())];
-      await saveActive(userId, { current: pid, preloads, order, want: s?.want }, events);
+      if (!await saveActive(userId, rev, { ...s, current: pid, preloads, order, want: s?.want }, events)) return CONFLICT;
     }
-  }
+    return { t, s, pid, preload, running };
+  });
   const bytes = encodePreload(preload, {
     pid,
     week: t.week,
@@ -215,8 +305,8 @@ async function buildToday(userId: string) {
     preload,
     bytes,
     step: settings.step,
-    // läuft gerade eine Einheit auf der Uhr? (für die Web-App)
-    running: running ? { mode: s!.started!.mode, started_at: s!.started!.started_at } : null,
+    // läuft gerade eine Einheit (Uhr oder anderes Gerät)? Die Web-App kann mitmachen.
+    running: running ? { pid, mode: s!.run!.mode, started_at: s!.run!.started_at } : null,
   };
 }
 
@@ -271,43 +361,74 @@ interface SyncBody {
   events?: number[]; // Ereignis-Bytes der Uhr (noch nicht bestätigt)
   have?: { pid: number; week: number }; // Vorab-Einheit, die die Uhr schon hat
   want?: HomeType | 0 | 1 | null; // A/B tauschen (Uhr schickt 0/1)
+  rx?: number; // so viele Handy-Ereignisse der gemeinsamen Einheit hat die Uhr schon (fehlt bei alter Uhr-App)
 }
 
-/** Uhr: Ereignisse abliefern, Einheiten abschließen, Bouldern eintragen, nächste Vorab-Einheit holen.
+const RX_MAX = 40; // Handy-Ereignisse je Antwort an die Uhr (Eingangspuffer der Uhr)
+
+/** Uhr: Ereignisse abliefern, Einheiten abschließen, Bouldern eintragen, nächste Vorab-Einheit holen,
+ *  Stand der gemeinsamen Einheit (Sätze vom Handy) abholen.
  *  Idempotent: dieselben Ereignisse noch einmal schicken ändert nichts. */
 async function sync(w: Who, body: SyncBody) {
   const incoming = decodeEvents(Array.isArray(body.events) ? body.events : []);
   const ack = incoming.reduce((m, e) => Math.max(m, e.seq), 0);
-  const { s, events: stored } = await loadActive(w.userId);
-  const log = splitLog(mergeEvents(stored, incoming));
+  const fresh = new Set(incoming.map((e) => e.seq));
 
-  for (const b of log.boulders) {
+  for (const b of splitLog(incoming).boulders) {
     const day = berlinDay(new Date((b.t - b.daysBack * 86400) * 1000));
     const rpe = b.rpe >= 1 && b.rpe <= 5 ? b.rpe : undefined;
     await logBoulder(w, { day, minutes: b.minutes, rpe, client_id: `wb:${b.t}` });
   }
 
-  let ups: string[] | null = null;
-  let want = s?.want;
-  const notes: string[] = [];
-  for (const seg of log.sessions) {
-    if (seg.finishedAt == null) continue;
-    const r = await finishSession(w.userId, s, seg);
-    if (r === "empty") ups = ["Kein Satz geschafft, Einheit verworfen"];
-    else if (r) {
-      ups = r;
-      want = undefined;
-    } else notes.push("Eine Einheit war dem Server unbekannt");
-  }
+  const res = await retry(async () => {
+    const { s, events: stored, rev } = await loadActive(w.userId);
+    const log = splitLog(mergeEvents(stored, incoming));
+    const now = nowSec();
+    let ups: string[] | null = null;
+    let want = s?.want;
+    const notes: string[] = [];
+    for (const seg of log.sessions) {
+      let run = s && runHas(s.run, seg.pid, seg.startedAt) ? s.run : undefined;
+      // Neu gestartet: mitmachen oder neue gemeinsame Einheit
+      if (!run && s?.preloads[String(seg.pid)] && fresh.has(seg.events[0].seq)) {
+        run = joinRun(s, seg.pid, seg.mode, seg.startedAt, now);
+      }
+      if (run && !run.end && seg.events.some((e) => fresh.has(e.seq))) run.last = now;
+      if (seg.finishedAt == null) continue;
+      const before = run?.end;
+      let r: string[] | "empty" | null;
+      if (run && !before) {
+        r = await endShared(w.userId, s!, run, seg.events, { at: seg.finishedAt, rpe: seg.rpe, hr: seg.hr });
+      } else if (before) r = before.saved ? before.ups : "empty"; // schon am anderen Gerät beendet
+      else r = await finishSession(w.userId, s, seg);
+      if (r === "empty") ups = [before?.discarded ? "Am Handy verworfen" : "Kein Satz geschafft, Einheit verworfen"];
+      else if (r) {
+        ups = r;
+        want = undefined;
+      } else notes.push("Eine Einheit war dem Server unbekannt");
+    }
 
-  // Laufende Einheit merken (nur ihre Ereignisse bleiben auf dem Server liegen)
-  const last = log.sessions.at(-1);
-  const run = last && last.finishedAt == null && s?.preloads[String(last.pid)] ? last : undefined;
-  if (body.want === "A" || body.want === 0) want = "A";
-  if (body.want === "B" || body.want === 1) want = "B";
-  if (s) {
-    const started = run ? { pid: run.pid, mode: run.mode, started_at: run.startedAt } : undefined;
-    await saveActive(w.userId, { ...s, started, want }, run?.events ?? []);
+    // Laufende Einheit der Uhr merken (nur ihre Ereignisse bleiben auf dem Server liegen)
+    const last = log.sessions.at(-1);
+    const wseg = last && last.finishedAt == null && s?.preloads[String(last.pid)] ? last : undefined;
+    if (body.want === "A" || body.want === 0) want = "A";
+    if (body.want === "B" || body.want === 1) want = "B";
+    if (s && !await saveActive(w.userId, rev, { ...s, want }, wseg?.events ?? [])) return CONFLICT;
+    return { s, wseg, ups, notes };
+  });
+
+  // Gemeinsame Einheit für die Uhr: die eigene (auch wenn am Handy beendet) oder eine offene zum Mitmachen
+  let run: number[] | undefined;
+  const sr = res.s?.run;
+  if (typeof body.rx === "number" && sr) {
+    const mine = res.wseg ? runHas(sr, res.wseg.pid, res.wseg.startedAt) : runOpen(sr);
+    if (mine) {
+      const flags = (sr.end ? RUN_ENDED | (sr.end.discarded ? RUN_DISCARDED : 0) : 0) |
+        (nowSec() - (sr.seen ?? 0) < 90 ? RUN_PHONE : 0);
+      const remote = bodyOf(sr.web);
+      const from = Math.max(0, Math.min(body.rx, remote.length));
+      run = encodeRun({ pid: sr.pid, mode: sr.mode, startedAt: sr.started_at, flags }, remote, from, RX_MAX);
+    }
   }
 
   const t = await buildToday(w.userId);
@@ -317,31 +438,93 @@ async function sync(w: Who, body: SyncBody) {
     pid: t.pid,
     type: t.type,
     plan: same ? undefined : Array.from(t.bytes),
-    ups: ups == null ? undefined : ups.length ? ups.join("\n") : "Keine Änderungen",
-    note: notes.length ? notes.join("\n") : undefined,
+    ups: res.ups == null ? undefined : res.ups.length ? res.ups.join("\n") : "Keine Änderungen",
+    note: res.notes.length ? res.notes.join("\n") : undefined,
+    run,
   };
 }
 
-/** Web-App: abgeschlossene Einheit (Ereignisse im selben Format wie von der Uhr) auswerten und speichern. */
+const okEvent = (e: WatchEvent) =>
+  !!e && [e.seq, e.type, e.item, e.set, e.val, e.t].every((v) => Number.isInteger(v));
+
+/** Web-App: abgeschlossene Einheit (Ereignisse im selben Format wie von der Uhr) auswerten und speichern.
+ *  Alter Weg (Warteschlange älterer App-Versionen); neu ist `POST run`. */
 async function webFinish(w: Who, body: { events?: WatchEvent[] }) {
-  const ok = (e: WatchEvent) =>
-    e && [e.seq, e.type, e.item, e.set, e.val, e.t].every((v) => Number.isInteger(v));
-  const events = Array.isArray(body.events) ? body.events.filter(ok) : [];
+  const events = Array.isArray(body.events) ? body.events.filter(okEvent) : [];
   const seg = splitLog(events).sessions.find((x) => x.finishedAt != null);
   if (!seg) throw new HttpError(400, "Einheit ist nicht abgeschlossen");
-  const { s, events: stored } = await loadActive(w.userId);
-  const r = await finishSession(w.userId, s, seg);
-  if (r === null) throw new HttpError(409, "Diese Einheit kennt der Server nicht mehr");
-  if (r !== "empty" && s?.want) await saveActive(w.userId, { ...s, want: undefined }, stored);
-  return { saved: r !== "empty", ups: r === "empty" ? [] : r };
+  return await retry(async () => {
+    const { s, events: stored, rev } = await loadActive(w.userId);
+    const r = await finishSession(w.userId, s, seg);
+    if (r === null) throw new HttpError(409, "Diese Einheit kennt der Server nicht mehr");
+    if (r !== "empty" && s?.want && !await saveActive(w.userId, rev, { ...s, want: undefined }, stored)) return CONFLICT;
+    return { saved: r !== "empty", ups: r === "empty" ? [] : r };
+  });
+}
+
+interface RunBody {
+  pid?: number;
+  mode?: string;
+  started_at?: number;
+  events?: WatchEvent[]; // neue Ereignisse des Handys (eigene seq)
+  have?: number; // so viele Uhr-Ereignisse hat das Handy schon
+  discard?: boolean;
+}
+
+/** Web-App während des Trainings: eigene Ereignisse abliefern, die der Uhr abholen.
+ *  FINISH in den Ereignissen schließt die gemeinsame Einheit ab, discard verwirft sie. */
+async function webRun(w: Who, body: RunBody) {
+  const pid = Number(body.pid), start = Number(body.started_at);
+  const mode = (MODES as readonly string[]).includes(body.mode ?? "") ? body.mode as Mode : null;
+  if (!Number.isInteger(pid) || !Number.isInteger(start) || !mode) throw new HttpError(400, "Einheit fehlt");
+  const evs = Array.isArray(body.events) ? body.events.filter(okEvent) : [];
+  const fin = evs.find((e) => e.type === EV.FINISH);
+  const rpe = fin && fin.val >= 1 && fin.val <= 5 ? fin.val : undefined;
+  const ack = evs.reduce((m, e) => Math.max(m, e.seq), 0);
+
+  return await retry(async () => {
+    const { s, events: stored, rev } = await loadActive(w.userId);
+    if (!s?.preloads[String(pid)]) throw new HttpError(409, "Diese Einheit kennt der Server nicht mehr");
+    const now = nowSec();
+    let run = runHas(s.run, pid, start) ? s.run : undefined;
+    if (!run && fin && runOpen(s.run) && s.run.pid !== pid) {
+      // Nachzügler (offline beendet), während schon eine andere Einheit läuft: allein auswerten
+      const r = await finishSession(w.userId, s, mergeShared({ pid, mode, startedAt: start }, [evs], { at: fin.t, rpe }));
+      if (r === null) throw new HttpError(409, "Diese Einheit kennt der Server nicht mehr");
+      const end = { at: fin.t, saved: Array.isArray(r), ups: Array.isArray(r) ? r : [] };
+      return { ack, run: { pid, mode, started_at: start, end }, remote: [], total: 0, watch: false };
+    }
+    run ??= joinRun(s, pid, mode, start, now);
+    const wseg = watchOpen(stored);
+    const wEvents = wseg && runHas(run, wseg.pid, wseg.startedAt) ? wseg.events : [];
+    run.seen = now;
+    if (!run.end) {
+      run.web = mergeEvents(run.web, bodyOf(evs));
+      run.last = now;
+      if (body.discard) run.end = { at: now, saved: false, ups: [], discarded: true };
+      else if (fin) await endShared(w.userId, s, run, wEvents, { at: fin.t, rpe, hr: wseg?.hr });
+    }
+    if (!await saveActive(w.userId, rev, s, stored)) return CONFLICT;
+    const remote = bodyOf(wEvents);
+    const have = Math.max(0, Math.min(Number(body.have) || 0, remote.length));
+    return {
+      ack,
+      run: { pid: run.pid, mode: run.mode, started_at: run.started_at, end: run.end ?? null },
+      remote: remote.slice(have),
+      total: remote.length,
+      watch: wEvents.length > 0, // macht die Uhr mit?
+    };
+  });
 }
 
 /** Web-App: A/B tauschen (gilt bis eine Einheit abgeschlossen ist). */
 async function setWant(w: Who, body: { type?: string }) {
   if (body.type !== "A" && body.type !== "B") throw new HttpError(400, "Typ fehlt");
   await buildToday(w.userId); // legt active_session an, falls es sie noch nicht gibt
-  const { s, events } = await loadActive(w.userId);
-  await saveActive(w.userId, { ...s!, want: body.type }, events);
+  await retry(async () => {
+    const { s, events, rev } = await loadActive(w.userId);
+    return await saveActive(w.userId, rev, { ...s!, want: body.type as HomeType }, events) ? true : CONFLICT;
+  });
   return await todayJson(w.userId);
 }
 
@@ -468,6 +651,7 @@ Deno.serve(async (req) => {
       case "GET today": allow(w, "watch", "web"); return json(await todayJson(w.userId));
       case "POST sync": allow(w, "watch"); return json(await sync(w, body));
       case "POST finish": allow(w, "web"); return json(await webFinish(w, body));
+      case "POST run": allow(w, "web"); return json(await webRun(w, body));
       case "POST want": allow(w, "web"); return json(await setWant(w, body));
       case "POST log": allow(w, "watch", "web"); return json(await logBoulder(w, body));
       case "GET health/pending": allow(w, "shortcut"); return json(await healthPending(w));
