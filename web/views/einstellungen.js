@@ -148,14 +148,14 @@ function copyRow(text) {
 function health() {
   const keyBox = el("div", {});
   const make = el("button", {
-    type: "button", class: "acc",
+    type: "button", class: "acc small-btn",
     onclick: async () => {
       make.disabled = true;
       try {
         const { token } = await api("token", { method: "POST", body: { kind: "shortcut", name: "Kurzbefehl" } });
         keyBox.replaceChildren(
-          el("p", { class: "small" }, el("b", {}, "Dein Schlüssel"), " – wird nur jetzt angezeigt. Gleich in den Kurzbefehl kopieren:"),
           copyRow(token),
+          el("p", { class: "muted small" }, "Bleibt hier stehen, bis du die Seite neu lädst – du kannst also zwischendurch anderes kopieren und für Schritt 6 wieder hierher kommen."),
         );
         make.remove();
       } catch (e) {
@@ -163,30 +163,32 @@ function health() {
         make.disabled = false;
       }
     },
-  }, "Schlüssel für den Kurzbefehl erstellen");
+  }, "Schlüssel erstellen");
 
   const c = (t) => el("code", {}, t);
   return el("details", { class: "card health" },
     el("summary", {}, el("h2", { class: "inline" }, "Apple Health")),
-    el("p", { class: "small" }, "Ein Kurzbefehl auf dem iPhone holt fertige Einheiten vom Server und trägt sie als Krafttraining mit Dauer und Kalorien in Health ein. Den Puls bringt die Pebble-App ohnehin mit."),
-    el("h3", {}, "1. Schlüssel"),
-    make, keyBox,
-    el("h3", {}, "2. Kurzbefehl bauen"),
-    el("p", { class: "muted small" }, "In der App Kurzbefehle: + oben rechts, Name ", c(SHORTCUT), ". Die Aktionen findest du über die Suche unten. Je nach iOS-Version heißen sie leicht anders."),
+    el("p", { class: "small" }, "Ein Kurzbefehl auf dem iPhone holt fertige Einheiten vom Server und trägt sie als Krafttraining mit Dauer und Kalorien in Health ein. Den Puls hängt Health selbst aus der Pebble dazu."),
+    el("h3", {}, "1. Kurzbefehl anlegen"),
+    el("p", { class: "small" }, "In der App Kurzbefehle: + oben rechts, als Name genau diesen Text:"),
+    copyRow(SHORTCUT),
+    el("p", { class: "muted small" }, "Die Aktionen findest du über die Suche unten. Je nach iOS-Version heißen sie leicht anders."),
+    el("h3", {}, "2. Aktionen"),
     el("ol", { class: "steps" },
       el("li", {}, el("b", {}, "Inhalte von URL abrufen"), " mit dieser Adresse:", copyRow(`${API}health/pending`),
-        "Auf den Pfeil tippen → ", el("b", {}, "Header hinzufügen"), ": Schlüssel ", c("X-Device-Token"), ", Wert = dein Schlüssel aus Schritt 1."),
+        "Auf den Pfeil tippen → ", el("b", {}, "Header hinzufügen"), ". Schlüssel:", copyRow("X-Device-Token"),
+        "Wert = dein persönlicher Schlüssel:", make, keyBox),
       el("li", {}, el("b", {}, "Mit jedem wiederholen"), " – Eingabe: ", el("i", {}, "Inhalte von URL"), "."),
       el("li", {}, "In der Wiederholung dreimal ", el("b", {}, "Wörterbuchwert abrufen"), ": Schlüssel ", c("start"), ", ", c("minutes"), " und ", c("kcal"), ". Bei allen dreien muss stehen „in ", el("b", {}, "Objekt wiederholen"), "“ – nicht „in Wörterbuchwert“."),
       el("li", {}, el("b", {}, "Training protokollieren"), " (Health), Art ", el("i", {}, "Traditionelles Krafttraining"), ": Datum = Wert ", c("start"), ", Dauer = Wert ", c("minutes"), " (Minuten), Kalorien = Wert ", c("kcal"), ", Strecke = 0 (muss ausgefüllt sein, sonst bricht der Kurzbefehl ab). Zum Einsetzen ins Feld tippen → ", el("i", {}, "Variable auswählen"), " → oben auf die passende Wörterbuchwert-Aktion tippen."),
       el("li", {}, "Noch einmal ", el("b", {}, "Wörterbuchwert abrufen"), ": Schlüssel ", c("id"), " in ", el("i", {}, "Objekt wiederholen"), "."),
       el("li", {}, el("b", {}, "Inhalte von URL abrufen"), " mit dieser Adresse:", copyRow(`${API}health/done`),
-        "Pfeil → Methode ", el("b", {}, "POST"), ", derselbe Header, Anfragetext ", el("b", {}, "JSON"), " mit einem Textfeld ", c("id"), " = Wert ", c("id"), " aus Schritt 5."),
+        "Pfeil → Methode ", el("b", {}, "POST"), ". ", el("b", {}, "Header wie in Schritt 1"), " (", c("X-Device-Token"), " + dein Schlüssel). Hauptteil ", el("b", {}, "JSON"), " → neues Feld ", el("i", {}, "Text"), ": Schlüssel ", c("id"), ", Wert = Wert ", c("id"), " aus Schritt 5."),
     ),
     el("p", { class: "muted small" }, "Schritte 3 bis 6 stehen alle innerhalb der Wiederholung, also vor „Wiederholung beenden“. Schritt 6 sagt dem Server „ist eingetragen“. Darum kommt keine Einheit doppelt, auch wenn der Kurzbefehl öfter läuft."),
     el("h3", {}, "3. Ausprobieren"),
     el("a", { class: "btn secondary", href: `shortcuts://run-shortcut?name=${encodeURIComponent(SHORTCUT)}` }, "Kurzbefehl jetzt ausführen"),
-    el("p", { class: "muted small" }, "Dann in Health unter Trainings nachsehen: Stimmt die Startzeit? Ist die Dauer nicht 0? Zählen die Kalorien bei „Aktive Energie“ mit?"),
+    el("p", { class: "muted small" }, "Dann in Health unter Trainings nachsehen: Startzeit, Dauer und Kalorien sollten stimmen."),
     el("h3", {}, "4. Jeden Abend automatisch"),
     el("p", { class: "small" }, "Kurzbefehle → Automation → + → ", el("b", {}, "Tageszeit"), " (z. B. 22:00, täglich) → ", el("b", {}, "Sofort ausführen"), " → Kurzbefehl ", c(SHORTCUT), "."),
   );
