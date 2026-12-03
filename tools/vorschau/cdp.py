@@ -40,6 +40,7 @@ ws = WS(tab["webSocketDebuggerUrl"])
 ws.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=2, mobile=True)
 ws.call("Emulation.setUserAgentOverride", userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1")
 ws.call("Runtime.enable")
+ws.call("Network.setCacheDisabled", cacheDisabled=True)
 
 def js(expr):
     r = ws.call("Runtime.evaluate", expression=expr, awaitPromise=True, returnByValue=True)

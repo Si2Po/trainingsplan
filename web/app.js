@@ -107,3 +107,13 @@ show();
 // App auf dem Gerät ablegen (offline starten, Home-Bildschirm)
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 document.getElementById("ver").textContent = `Version ${VERSION}`;
+
+// Höhe der unteren Navigation messen (je nach iPhone/Safari/App anders) – Speicher- und Pausenleiste sitzen direkt darauf
+const nav = document.getElementById("top");
+const setNavH = () => {
+  const fixed = getComputedStyle(nav).position === "fixed" && !nav.hidden;
+  document.documentElement.style.setProperty("--navh", `${fixed ? nav.offsetHeight : 0}px`);
+};
+new ResizeObserver(setNavH).observe(nav);
+addEventListener("resize", setNavH);
+setNavH();
