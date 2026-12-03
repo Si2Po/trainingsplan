@@ -1,6 +1,7 @@
 // Web-App: Anmelden, Navigation (#heute, #uebungen, #einstellungen; der Verlauf steckt im Kalender auf „Heute“) und Uhr verbinden.
 import { api, db, dropCache, msg } from "./lib.js";
 import { flushQueue } from "./run.js";
+import { VERSION } from "./version.js";
 import { einstellungen } from "./views/einstellungen.js";
 import { heute } from "./views/heute.js";
 import { uebungen } from "./views/uebungen.js";
@@ -105,3 +106,4 @@ show();
 
 // App auf dem Gerät ablegen (offline starten, Home-Bildschirm)
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+document.getElementById("ver").textContent = `Version ${VERSION}`;

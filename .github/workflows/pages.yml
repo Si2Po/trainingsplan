@@ -24,6 +24,11 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Versionsnummer eintragen
+        run: |
+          V="${GITHUB_SHA::7} · $(TZ=Europe/Berlin date '+%d.%m. %H:%M')"
+          echo "export const VERSION = \"$V\";" > web/version.js
+          sed -i "s/trainingsplan-v1/trainingsplan-${GITHUB_SHA::7}/" web/sw.js
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

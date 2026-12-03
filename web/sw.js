@@ -1,10 +1,11 @@
 // Service Worker: legt die App auf dem Gerät ab, damit sie sofort und auch ohne Internet startet.
-// Strategie „erst Gespeichertes, dann im Hintergrund erneuern“: Neue Versionen sind beim übernächsten Öffnen da.
+// Eigene Dateien: erst das Netz (neueste Version sofort), ohne Netz das Gespeicherte.
+// Fremde Dateien (Supabase-Bibliothek, Schrift): erst das Gespeicherte, die ändern sich nicht.
 // Anfragen an Supabase (Daten, Login) laufen nie über diesen Speicher – das macht lib.js (cachedApi).
 const CACHE = "trainingsplan-v1";
 const SHELL = [
   "./", "index.html", "style.css", "app.js", "lib.js", "run.js", "info.js", "fig.js", "data.js", "config.js",
-  "views/heute.js", "views/training.js", "views/uebungen.js", "views/einstellungen.js", "views/verlauf.js",
+  "version.js", "views/heute.js", "views/training.js", "views/uebungen.js", "views/einstellungen.js", "views/verlauf.js",
   "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png",
 ];
 const FOREIGN = ["cdn.jsdelivr.net", "fonts.googleapis.com", "fonts.gstatic.com"];
@@ -29,16 +30,20 @@ self.addEventListener("fetch", (e) => {
 
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    // Seite selbst: Abfrage (?pebble=1) ignorieren, es gibt nur eine index.html
-    const hit = await cache.match(req, { ignoreSearch: req.mode === "navigate" });
-    const fresh = fetch(req).then((res) => {
-      if (res.ok || res.type === "opaque") cache.put(req.mode === "navigate" ? "./" : req, res.clone());
+    const key = req.mode === "navigate" ? "./" : req; // ?pebble=1 usw.: es gibt nur eine index.html
+    const hit = () => cache.match(key, { ignoreSearch: req.mode === "navigate" });
+    const net = fetch(req, own ? { cache: "no-cache" } : undefined).then((res) => {
+      if (res.ok || res.type === "opaque") cache.put(key, res.clone());
       return res;
-    }).catch(() => null);
-    if (hit) {
-      e.waitUntil(fresh);
-      return hit;
+    });
+    if (!own) return (await hit()) ?? net; // Bibliothek/Schrift
+    try {
+      // Netz, aber nicht ewig warten (schlechter Empfang): nach 4 s das Gespeicherte
+      return await Promise.race([net, new Promise((_, no) => setTimeout(() => no(new Error("langsam")), 4000))]);
+    } catch {
+      const old = await hit();
+      if (old) { e.waitUntil(net.catch(() => {})); return old; }
+      return net.catch(() => new Response("Offline", { status: 503 }));
     }
-    return (await fresh) ?? new Response("Offline", { status: 503 });
   })());
 });
