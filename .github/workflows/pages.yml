@@ -6,19 +6,22 @@ on:
     branches: [main]
     paths: ["web/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
+    inputs:
+      versuch:
+        description: "Neuversuch Nr. (wird automatisch gesetzt)"
+        default: "0"
 
 permissions:
   contents: read
   pages: write
   id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: true
-
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: true
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -35,3 +38,17 @@ jobs:
           path: web
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # deploy-pages scheitert manchmal mit "No artifacts named github-pages". Ein Neustart desselben
+  # Laufs hilft dann nicht, ein ganz neuer Lauf schon. Darum hier bis zu 2 neue Läufe anstoßen.
+  neuversuch:
+    needs: deploy
+    if: failure() && (inputs.versuch || '0') != '2'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSUCH: ${{ inputs.versuch || '0' }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main -f versuch=$((VERSUCH + 1))
