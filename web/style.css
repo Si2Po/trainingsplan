@@ -238,3 +238,5 @@ input[type="date"] { -webkit-appearance: none; appearance: none; display: block;
 input[type="date"]::-webkit-date-and-time-value { text-align: left; margin: 0; line-height: 44px; }
 input[type="date"] { line-height: 44px; padding-top: 0; padding-bottom: 0; }
 #ver { text-align: center; margin: 8px 0 24px; }
+/* Als App vom Home-Bildschirm: iOS legt oben einen weichen Unschärfe-Rand über den Inhalt – Kopf etwas tiefer */
+@media (display-mode: standalone) { .top { padding-top: calc(36px + env(safe-area-inset-top, 0px)); } }
