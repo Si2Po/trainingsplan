@@ -559,23 +559,24 @@ async function healthPending(w: Who) {
       .eq("deleted", false).is("health_synced_at", null).in("type", ["A", "B"]).not("finished_at", "is", null)
       .order("started_at"),
   );
-  return {
-    workouts: rows.map((r) => ({
-      id: r.id,
-      name: `Krafttraining ${r.type}`,
-      start: r.started_at,
-      end: r.finished_at,
-      minutes: Math.round((Date.parse(r.finished_at) - Date.parse(r.started_at)) / 60000),
-      kcal: r.kcal ?? 0,
-    })),
-  };
+  // Direkt eine Liste: im Kurzbefehl reicht dann „Mit jedem wiederholen“ ohne Wörterbuch-Schritt.
+  return rows.map((r) => ({
+    id: r.id,
+    name: `Krafttraining ${r.type}`,
+    start: r.started_at,
+    end: r.finished_at,
+    minutes: Math.max(1, Math.round((Date.parse(r.finished_at) - Date.parse(r.started_at)) / 60000)),
+    kcal: r.kcal ?? 0,
+  }));
 }
 
-async function healthDone(w: Who, body: { ids: string[] }) {
-  if (!Array.isArray(body.ids)) throw new HttpError(400, "ids fehlt");
+/** Kurzbefehl meldet eingetragene Einheiten: `{ id }` (eine, einfacher im Kurzbefehl) oder `{ ids: [...] }`. */
+async function healthDone(w: Who, body: { id?: string; ids?: string[] }) {
+  const ids = Array.isArray(body.ids) ? body.ids : typeof body.id === "string" && body.id ? [body.id] : null;
+  if (!ids) throw new HttpError(400, "id fehlt");
   check(
     await db.from("sessions").update({ health_synced_at: new Date().toISOString() }).eq("user_id", w.userId)
-      .in("id", body.ids),
+      .in("id", ids),
   );
   return { ok: true };
 }

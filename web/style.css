@@ -281,3 +281,12 @@ button.fgo svg { width: 24px; height: 24px; fill: none; stroke: currentColor; st
 .band::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: var(--c); border: 1px solid #0003; }
 .b-0 { --c: #f5d000; } .b-1 { --c: #e0322b; } .b-2 { --c: #222; } .b-3 { --c: #8b4fd8; } .b-4 { --c: #2aa84a; }
 .focus .exbar .swap { flex: 1 1 100%; }
+
+/* Einstellungen: Apple Health */
+.health h3 { margin: 18px 0 6px; font-size: 18px; }
+.health ol.steps { padding-left: 22px; margin: 6px 0 10px; }
+.health ol.steps li { margin-bottom: 10px; line-height: 1.4; }
+.health code { font-family: ui-monospace, Menlo, monospace; font-size: .92em; background: var(--panel); border-radius: 5px; padding: 1px 5px; }
+.copyrow { display: flex; gap: 8px; margin: 6px 0; }
+.copyrow input { flex: 1; min-width: 0; font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+a.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 18px; border-radius: 12px; font-weight: 700; text-decoration: none; border: 1px solid var(--line); color: var(--ink); background: var(--bg); }

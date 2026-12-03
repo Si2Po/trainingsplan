@@ -18,6 +18,7 @@ window.fetch = async (url, opt = {}) => {
     body = { sessions: m.sessions.filter((s) => s.day >= f && s.day <= t) };
   } else if (path === "profile") body = m.profile;
   else if (path === "tokens") body = m.tokens;
+  else if (path === "token") body = { token: "BEISPIEL-schluessel-1234" };
   else if (path === "run") {
     // gemeinsame Einheit: Handy-Ereignisse sammeln, Uhr-Ereignisse (window.watch) zurückgeben
     const b = JSON.parse(opt.body);

@@ -1,5 +1,6 @@
 // Einstellungen: Körperdaten, Training, aktuelle Lasten, Leiter-Stufen, verbundene Geräte.
 import { BANDS, EXERCISES, PULLUP_STAGES } from "../data.js";
+import { API } from "../config.js";
 import { api, el, msg } from "../lib.js";
 
 const num = (v) => (v === "" || v == null ? undefined : Number(v));
@@ -99,6 +100,7 @@ export async function einstellungen(root) {
       s.hangBest ? el("p", {}, `Dead Hang Bestwert: ${s.hangBest} s`) : null,
     ),
     el("div", { class: "sticky" }, save, out),
+    health(),
     devices(tokens),
   );
 }
@@ -124,5 +126,68 @@ function devices(tokens) {
       return row;
     }),
     el("p", { class: "muted small" }, "Die Uhr verbindest du in der Pebble-App: bei „Training“ auf Einstellungen tippen."),
+  );
+}
+
+// Apple Health: Kurzbefehl „Training eintragen“ (SPEC 6). Schlüssel erzeugen + Anleitung zum Nachbauen.
+const SHORTCUT = "Training eintragen";
+
+function copyRow(text) {
+  const input = el("input", { type: "text", readonly: true, value: text, class: "mono" });
+  const btn = el("button", {
+    type: "button", class: "secondary small-btn",
+    onclick: async () => {
+      try { await navigator.clipboard.writeText(text); } catch { input.select(); document.execCommand("copy"); }
+      btn.textContent = "Kopiert ✓";
+      setTimeout(() => (btn.textContent = "Kopieren"), 1500);
+    },
+  }, "Kopieren");
+  return el("div", { class: "copyrow" }, input, btn);
+}
+
+function health() {
+  const keyBox = el("div", {});
+  const make = el("button", {
+    type: "button", class: "acc",
+    onclick: async () => {
+      make.disabled = true;
+      try {
+        const { token } = await api("token", { method: "POST", body: { kind: "shortcut", name: "Kurzbefehl" } });
+        keyBox.replaceChildren(
+          el("p", { class: "small" }, el("b", {}, "Dein Schlüssel"), " – wird nur jetzt angezeigt. Gleich in den Kurzbefehl kopieren:"),
+          copyRow(token),
+        );
+        make.remove();
+      } catch (e) {
+        msg(keyBox, e.message, true);
+        make.disabled = false;
+      }
+    },
+  }, "Schlüssel für den Kurzbefehl erstellen");
+
+  const c = (t) => el("code", {}, t);
+  return el("details", { class: "card health" },
+    el("summary", {}, el("h2", { class: "inline" }, "Apple Health")),
+    el("p", { class: "small" }, "Ein Kurzbefehl auf dem iPhone holt fertige Einheiten vom Server und trägt sie als Krafttraining mit Dauer und Kalorien in Health ein. Den Puls bringt die Pebble-App ohnehin mit."),
+    el("h3", {}, "1. Schlüssel"),
+    make, keyBox,
+    el("h3", {}, "2. Kurzbefehl bauen"),
+    el("p", { class: "muted small" }, "In der App Kurzbefehle: + oben rechts, Name ", c(SHORTCUT), ". Die Aktionen findest du über die Suche unten. Je nach iOS-Version heißen sie leicht anders."),
+    el("ol", { class: "steps" },
+      el("li", {}, el("b", {}, "Inhalte von URL abrufen"), " mit dieser Adresse:", copyRow(`${API}health/pending`),
+        "Auf den Pfeil tippen → ", el("b", {}, "Header hinzufügen"), ": Schlüssel ", c("X-Device-Token"), ", Wert = dein Schlüssel aus Schritt 1."),
+      el("li", {}, el("b", {}, "Mit jedem wiederholen"), " – Eingabe: ", el("i", {}, "Inhalte von URL"), "."),
+      el("li", {}, "In der Wiederholung dreimal ", el("b", {}, "Wörterbuchwert abrufen"), " aus ", el("i", {}, "Wiederholungsobjekt"), ": Schlüssel ", c("start"), ", ", c("minutes"), " und ", c("kcal"), "."),
+      el("li", {}, el("b", {}, "Training protokollieren"), " (Health): Art ", el("i", {}, "Krafttraining"), ", Start = Wert ", c("start"), ", Dauer = Wert ", c("minutes"), " in Minuten, Kalorien = Wert ", c("kcal"), "."),
+      el("li", {}, "Noch einmal ", el("b", {}, "Wörterbuchwert abrufen"), ": Schlüssel ", c("id"), " aus ", el("i", {}, "Wiederholungsobjekt"), "."),
+      el("li", {}, el("b", {}, "Inhalte von URL abrufen"), " mit dieser Adresse:", copyRow(`${API}health/done`),
+        "Pfeil → Methode ", el("b", {}, "POST"), ", derselbe Header, Anfragetext ", el("b", {}, "JSON"), " mit einem Textfeld ", c("id"), " = Wert ", c("id"), " aus Schritt 5."),
+    ),
+    el("p", { class: "muted small" }, "Schritt 6 sagt dem Server „ist eingetragen“. Darum kommt keine Einheit doppelt, auch wenn der Kurzbefehl öfter läuft."),
+    el("h3", {}, "3. Ausprobieren"),
+    el("a", { class: "btn secondary", href: `shortcuts://run-shortcut?name=${encodeURIComponent(SHORTCUT)}` }, "Kurzbefehl jetzt ausführen"),
+    el("p", { class: "muted small" }, "Dann in Health unter Trainings nachsehen: Stimmt die Startzeit? Ist die Dauer nicht 0? Zählen die Kalorien bei „Aktive Energie“ mit?"),
+    el("h3", {}, "4. Jeden Abend automatisch"),
+    el("p", { class: "small" }, "Kurzbefehle → Automation → + → ", el("b", {}, "Tageszeit"), " (z. B. 22:00, täglich) → ", el("b", {}, "Sofort ausführen"), " → Kurzbefehl ", c(SHORTCUT), "."),
   );
 }
