@@ -178,7 +178,7 @@ function health() {
         "Auf den Pfeil tippen → ", el("b", {}, "Header hinzufügen"), ": Schlüssel ", c("X-Device-Token"), ", Wert = dein Schlüssel aus Schritt 1."),
       el("li", {}, el("b", {}, "Mit jedem wiederholen"), " – Eingabe: ", el("i", {}, "Inhalte von URL"), "."),
       el("li", {}, "In der Wiederholung dreimal ", el("b", {}, "Wörterbuchwert abrufen"), " aus ", el("i", {}, "Wiederholungsobjekt"), ": Schlüssel ", c("start"), ", ", c("minutes"), " und ", c("kcal"), "."),
-      el("li", {}, el("b", {}, "Training protokollieren"), " (Health): Art ", el("i", {}, "Krafttraining"), ", Start = Wert ", c("start"), ", Dauer = Wert ", c("minutes"), " in Minuten, Kalorien = Wert ", c("kcal"), "."),
+      el("li", {}, el("b", {}, "Training protokollieren"), " (Health): Art ", el("i", {}, "Klassisches Krafttraining"), ", Start = Wert ", c("start"), ", Dauer = Wert ", c("minutes"), " in Minuten, Kalorien = Wert ", c("kcal"), "."),
       el("li", {}, "Noch einmal ", el("b", {}, "Wörterbuchwert abrufen"), ": Schlüssel ", c("id"), " aus ", el("i", {}, "Wiederholungsobjekt"), "."),
       el("li", {}, el("b", {}, "Inhalte von URL abrufen"), " mit dieser Adresse:", copyRow(`${API}health/done`),
         "Pfeil → Methode ", el("b", {}, "POST"), ", derselbe Header, Anfragetext ", el("b", {}, "JSON"), " mit einem Textfeld ", c("id"), " = Wert ", c("id"), " aus Schritt 5."),
