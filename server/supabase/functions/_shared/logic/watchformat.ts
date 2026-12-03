@@ -2,31 +2,35 @@
 // Gegenstück in C: watch/src/c/data.c (plan_parse). Beide gleich halten!
 //
 // Aufbau (Zahlen little-endian, str = u8 Länge + UTF-8-Bytes):
-//   u8  Version (1)
+//   u8  Version (2)
 //   u32 pid          Kennung der Vorab-Einheit
 //   u8  Typ          0 = A, 1 = B
 //   u8  Woche erledigt, u8 Wochenziel
 //   u8  Schrittweite × 4 (kg)
 //   u8  Körpergewicht kg (0 = unbekannt)
 //   str Hinweis (leer = keiner)
-//   u8  Anzahl Übungen, je:  u8 meta (Art | proSeite<<2 | Lastart<<3), str Kurzname, str Tipp
+//   2 × Hantel-Stufen (beide gleich, eine allein): u8 Anzahl, je i16 kg × 100, aufsteigend
+//   u8  Anzahl Übungen, je:  u8 meta (Art | proSeite<<2 | Lastart<<3 | Hantel<<5: 0 keine, 1 beide, 2 eine), str Kurzname, str Tipp
 //   u8  Anzahl Items, je:    u8 Übung, u8 Block, u8 Flags (1 Steigerung, 2 überspringbar, 4 „Wdh übrig?“),
-//                            u8 Ziel, u8 Sätze, je Satz: u8 lo, u8 hi, u8 Flags (1 max), u8 Übung (255 = wie Item), i16 Last
+//                            u8 Ziel, str Hanteln stecken (leer = nichts), u8 Sätze, je Satz: u8 lo, u8 hi, u8 Flags (1 max), u8 Übung (255 = wie Item), i16 Last
 //                            u8 Alternativen, je: u8 Übung, u8 lo, u8 hi, i16 Last
 //   3 × Stufe (kurz, normal, lang): u8 Minuten, u8 Schritte, je: u8 Item, u8 Satz, u8 Pause s
 //
 // Last als i16: kg × 100 (≥ 0), Band = −(Index + 1) (Gelb −1 … Grün −5), keine = −32768.
 
 import { EX } from "./exercises.ts";
+import { type DbUse, dbSteps } from "./plates.ts";
 import { type Band, BANDS, type Block, type Kind, type Load, MODES, type Preload } from "./types.ts";
 
-export const WATCH_FORMAT_VERSION = 1;
+export const WATCH_FORMAT_VERSION = 2;
 export const LOAD_NONE = -32768;
 /** Platz für die Vorab-Einheit auf der Uhr (Bytes). */
 export const WATCH_PLAN_MAX = 2304;
 
 const KIND: Record<Kind, number> = { reps: 0, time: 1, cardio: 2 };
 const LOAD_KIND = { none: 0, kg: 1, band: 2 };
+const DB_USES: DbUse[] = ["pair", "single"];
+const DB_USE = { none: 0, pair: 1, single: 2 };
 const BLOCK: Record<Block, number> = { warm: 0, main: 1, posture: 2, extra: 3, cardio: 4 };
 
 export function encodeLoad(l: Load): number {
@@ -91,11 +95,16 @@ export function encodePreload(p: Preload, x: WatchExtra): Uint8Array {
   w.u8(Math.round(x.step * 4));
   w.u8(Math.round(x.weightKg ?? 0));
   w.str(p.hint ?? "");
+  for (const use of DB_USES) {
+    const st = dbSteps(use);
+    w.u8(st.length);
+    for (const kg of st) w.i16(Math.round(kg * 100));
+  }
 
   w.u8(exIds.length);
   for (const id of exIds) {
     const e = EX[id];
-    w.u8(KIND[e.kind] | (e.perSide ? 4 : 0) | (LOAD_KIND[e.load ?? "none"] << 3));
+    w.u8(KIND[e.kind] | (e.perSide ? 4 : 0) | (LOAD_KIND[e.load ?? "none"] << 3) | (DB_USE[e.db ?? "none"] << 5));
     w.str(e.short);
     w.str(e.cue);
   }
@@ -107,6 +116,7 @@ export function encodePreload(p: Preload, x: WatchExtra): Uint8Array {
     w.u8(BLOCK[it.block]);
     w.u8((it.progress ? 1 : 0) | (it.optional ? 2 : 0) | (askRir ? 4 : 0));
     w.u8(it.target);
+    w.str(it.rack ?? "");
     w.u8(it.sets.length);
     for (const s of it.sets) {
       w.u8(s.lo);
@@ -164,15 +174,17 @@ export function decodePreload(b: Uint8Array) {
   const step = u8() / 4;
   const weightKg = u8();
   const hint = str();
+  const db = DB_USES.map(() => Array.from({ length: u8() }, () => i16() / 100));
   const exercises = Array.from({ length: u8() }, () => {
     const meta = u8();
-    return { kind: meta & 3, perSide: !!(meta & 4), loadKind: (meta >> 3) & 3, short: str(), cue: str() };
+    return { kind: meta & 3, perSide: !!(meta & 4), loadKind: (meta >> 3) & 3, db: (meta >> 5) & 3, short: str(), cue: str() };
   });
   const items = Array.from({ length: u8() }, () => ({
     ex: u8(),
     block: u8(),
     flags: u8(),
     target: u8(),
+    rack: str(),
     sets: Array.from({ length: u8() }, () => ({ lo: u8(), hi: u8(), flags: u8(), ex: u8(), load: decodeLoad(i16()) })),
     alts: Array.from({ length: u8() }, () => ({ ex: u8(), lo: u8(), hi: u8(), load: decodeLoad(i16()) })),
   }));
@@ -180,5 +192,5 @@ export function decodePreload(b: Uint8Array) {
     estMin: u8(),
     seq: Array.from({ length: u8() }, () => ({ item: u8(), set: u8(), rest: u8() })),
   }));
-  return { version, pid, type, week, step, weightKg, hint, exercises, items, modes, rest: b.length - o };
+  return { version, pid, type, week, step, weightKg, hint, db: { pair: db[0], single: db[1] }, exercises, items, modes, rest: b.length - o };
 }

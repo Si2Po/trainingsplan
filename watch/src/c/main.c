@@ -14,7 +14,7 @@
 #include "testdata.h"
 #endif
 
-enum { SCR_TODAY, SCR_SET, SCR_TIME, SCR_CARDIO, SCR_REST, SCR_RIR, SCR_END, SCR_SAVED, SCR_BOULDER, SCR_LOAD };
+enum { SCR_TODAY, SCR_SET, SCR_TIME, SCR_CARDIO, SCR_REST, SCR_RIR, SCR_END, SCR_SAVED, SCR_BOULDER, SCR_LOAD, SCR_RACK };
 
 static Window *s_win;
 static Layer *s_canvas;
@@ -40,6 +40,7 @@ static time_t s_last_poll;
 static uint8_t s_rpe = 3;
 static int s_bo_field, s_bo_day, s_bo_min = 90, s_bo_rpe = 3;
 static int16_t s_load_edit;
+static bool s_rack_ok[MAX_ITEMS]; // Steck-Hinweis für dieses Item schon bestätigt
 // Puls, Hinweis
 static int s_hr_now;
 static char s_toast[100];
@@ -113,11 +114,23 @@ static int16_t prefill_reps(int item, int set) {
   return lo;
 }
 
+/* Vor dem ersten Satz einer Übung: Hanteln stecken (nur ohne Alternative). */
+static const char *rack_for(int item, int set) {
+  const char *r = g_plan.items[item].rack;
+  return (set == 0 && r[0] && g_run.alt[item] < 0) ? r : NULL;
+}
+
 static void go_step(void) {
   const Step *st = run_step();
   if (!st) { go_end(); return; }
   s_item = st->item;
   s_set = st->set;
+  if (rack_for(s_item, s_set) && !s_rack_ok[s_item]) {
+    s_scr = SCR_RACK;
+    vibes_short_pulse();
+    redraw();
+    return;
+  }
   const ExDef *ex = set_ex(s_item, s_set);
   if (ex->kind == KIND_CARDIO) {
     s_cd_min = set_lo(s_item, s_set);
@@ -507,6 +520,17 @@ static void draw_rest(GContext *ctx, GRect b) {
   fmt_clock(buf, sizeof(buf), s_rest_end - time(NULL));
   text(ctx, buf, FNUM, GRect(0, 50, b.size.w, 50), GTextAlignmentCenter);
   const Step *st = run_step();
+  const char *rack = st ? rack_for(st->item, st->set) : NULL;
+  if (rack) {
+    // Pause zum Umstecken nutzen
+    snprintf(buf, sizeof(buf), "Danach: %s", set_ex(st->item, st->set)->name);
+    text(ctx, buf, F18B, GRect(6, 98, b.size.w - 12, 22), GTextAlignmentCenter);
+    graphics_draw_text(ctx, rack, F18, GRect(6, 120, b.size.w - 12, b.size.h - 148), GTextOverflowModeWordWrap,
+                       GTextAlignmentCenter, NULL);
+    graphics_context_set_text_color(ctx, GColorDarkGray);
+    text(ctx, "Mitte: weiter", F18, GRect(0, b.size.h - 26, b.size.w, 22), GTextAlignmentCenter);
+    return;
+  }
   if (st) {
     if (sets_in_mode(st->item) > 1)
       snprintf(buf, sizeof(buf), "Danach: %s, Satz %d", set_ex(st->item, st->set)->name, st->set + 1);
@@ -607,6 +631,15 @@ static void draw_boulder(GContext *ctx, GRect b) {
        GRect(0, b.size.h - 26, b.size.w, 22), GTextAlignmentCenter);
 }
 
+static void draw_rack(GContext *ctx, GRect b) {
+  header(ctx, b, "Hanteln", type_color(g_run.type));
+  text(ctx, set_ex(s_item, s_set)->name, F24B, GRect(6, 36, b.size.w - 12, 30), GTextAlignmentLeft);
+  graphics_draw_text(ctx, g_plan.items[s_item].rack, F24B, GRect(6, 66, b.size.w - 12, b.size.h - 96),
+                     GTextOverflowModeWordWrap, GTextAlignmentLeft, NULL);
+  graphics_context_set_text_color(ctx, GColorDarkGray);
+  text(ctx, "Mitte: erledigt", F18, GRect(0, b.size.h - 26, b.size.w, 22), GTextAlignmentCenter);
+}
+
 static void draw_load(GContext *ctx, GRect b) {
   char buf[24];
   header(ctx, b, set_ex(s_item, s_set)->name, type_color(g_run.type));
@@ -633,6 +666,7 @@ static void canvas_update(Layer *l, GContext *ctx) {
     case SCR_SAVED: draw_saved(ctx, b); break;
     case SCR_BOULDER: draw_boulder(ctx, b); break;
     case SCR_LOAD: draw_load(ctx, b); break;
+    case SCR_RACK: draw_rack(ctx, b); break;
   }
   if (s_toast[0]) {
     int h = strlen(s_toast) > 40 ? 78 : 56;
@@ -752,7 +786,7 @@ static void up_down(int dir) {
         if (v >= 1 && v <= 5) s_bo_rpe = v;
       }
       break;
-    case SCR_LOAD: s_load_edit = load_step(s_load_edit, dir, g_plan.step_q); break;
+    case SCR_LOAD: s_load_edit = load_step(s_load_edit, dir, g_plan.step_q, set_ex(s_item, s_set)->db); break;
   }
   redraw();
 }
@@ -764,7 +798,7 @@ static void on_select(ClickRecognizerRef r, void *c) {
   switch (s_scr) {
     case SCR_TODAY:
       if (!g_plan.ok) break;
-      if (!g_run.active) { run_start(s_sel_mode); s_rpe = 3; }
+      if (!g_run.active) { run_start(s_sel_mode); s_rpe = 3; memset(s_rack_ok, 0, sizeof(s_rack_ok)); }
       hr_period(true);
       go_step();
       break;
@@ -792,6 +826,7 @@ static void on_select(ClickRecognizerRef r, void *c) {
       }
       break;
     case SCR_REST: go_step(); break;
+    case SCR_RACK: s_rack_ok[s_item] = true; go_step(); return;
     case SCR_RIR: answer_rir(RIR_12); break;
     case SCR_END:
       s_ups_new = false;
@@ -833,7 +868,8 @@ static void on_back(ClickRecognizerRef r, void *c) {
     case SCR_SET:
     case SCR_TIME:
     case SCR_CARDIO:
-    case SCR_REST: train_menu(); break;
+    case SCR_REST:
+    case SCR_RACK: train_menu(); break;
     case SCR_RIR: after_set(); break;
     case SCR_END:
       if (run_step()) go_step();

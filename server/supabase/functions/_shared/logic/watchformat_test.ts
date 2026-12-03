@@ -1,6 +1,7 @@
 import { deepStrictEqual as assertEquals, ok as assert } from "node:assert";
 import { buildPreload, EXERCISES, withDefaults } from "./logic.ts";
 import { BOULDER_HINT } from "./plan.ts";
+import { dbSteps } from "./plates.ts";
 import { decodeLoad, decodePreload, encodeLoad, encodePreload, WATCH_PLAN_MAX } from "./watchformat.ts";
 
 const extra = { pid: 0xdeadbeef, week: { done: 1, goal: 3 }, step: 2, weightKg: 80 };
@@ -25,6 +26,11 @@ Deno.test("Vorab-Einheit passt in den Uhr-Speicher und lässt sich lesen", () =>
       assertEquals(d.items.length, p.items.length);
       assertEquals(d.hint, boulder ? BOULDER_HINT : "");
       assertEquals(d.modes.map((m) => m.seq.length), [p.modes.kurz.seq.length, p.modes.normal.seq.length, p.modes.lang.seq.length]);
+      assertEquals(d.version, 2);
+      assertEquals(d.db.pair, dbSteps("pair"));
+      assertEquals(d.db.single, dbSteps("single"));
+      p.items.forEach((it, i) => assertEquals(d.items[i].rack, it.rack ?? ""));
+      assert(p.items.some((it) => it.rack), "Steck-Text fehlt");
       // Lasten bleiben erhalten
       p.items.forEach((it, i) => it.sets.forEach((s, j) => assertEquals(d.items[i].sets[j].load, s.load)));
     }
@@ -37,4 +43,19 @@ Deno.test("Texte passen in die Puffer der Uhr (Bytes)", () => {
     assert(bytes(e.cue) <= 47, e.id);
   }
   assert(bytes(BOULDER_HINT) <= 55);
+});
+
+Deno.test("Steck-Texte passen auf die Uhr, auch bei schweren Gewichten", () => {
+  const heavy = withDefaults({
+    loads: { b_goblet: 17.11, z_row_db: 13.11, b_glute: 17.11, b_rdl: 10.61, d_floor: 3.11, b_split: 9.61, d_ohp: 2.11 },
+  });
+  let max = 0;
+  for (const s of [withDefaults(), heavy]) {
+    for (const type of ["A", "B"] as const) {
+      const p = buildPreload(type, s);
+      assert(encodePreload(p, extra).length <= WATCH_PLAN_MAX);
+      for (const it of p.items) max = Math.max(max, bytes(it.rack ?? ""));
+    }
+  }
+  assert(max <= 95, `längster Steck-Text ${max} Bytes`);
 });

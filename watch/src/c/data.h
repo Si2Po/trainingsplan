@@ -17,6 +17,8 @@
 #define NAME_LEN 24
 #define CUE_LEN 48
 #define HINT_LEN 56
+#define RACK_LEN 96 // Text „Hanteln stecken“ je Item
+#define DB_MAX 24   // Hantel-Stufen je Art
 #define PLAN_MAX 2304
 
 #define LOAD_NONE INT16_MIN
@@ -26,6 +28,7 @@
 
 enum { KIND_REPS = 0, KIND_TIME = 1, KIND_CARDIO = 2 };
 enum { LOADK_NONE = 0, LOADK_KG = 1, LOADK_BAND = 2 };
+enum { DB_NONE = 0, DB_PAIR = 1, DB_SINGLE = 2 }; // Kurzhantel: keine, beide gleich, eine allein
 enum { BLK_WARM = 0, BLK_MAIN, BLK_POSTURE, BLK_EXTRA, BLK_CARDIO };
 enum { MODE_KURZ = 0, MODE_NORMAL, MODE_LANG, MODE_COUNT };
 enum { IF_PROGRESS = 1, IF_OPTIONAL = 2, IF_ASK_RIR = 4 };
@@ -45,7 +48,7 @@ enum { RIR_0 = 0, RIR_12 = 1, RIR_3 = 2 };
 enum { EV_START = 1, EV_SET, EV_SKIP, EV_RIR, EV_LOAD, EV_ALT, EV_HR, EV_FINISH, EV_BOULDER };
 
 typedef struct {
-  uint8_t kind, per_side, load_kind;
+  uint8_t kind, per_side, load_kind, db;
   char name[NAME_LEN];
   char cue[CUE_LEN];
 } ExDef;
@@ -62,6 +65,7 @@ typedef struct {
 
 typedef struct {
   uint8_t ex, block, flags, target, nsets, nalts;
+  char rack[RACK_LEN]; // leer = nichts umzustecken
   SetDef sets[MAX_SETS];
   AltDef alts[MAX_ALTS];
 } ItemDef;
@@ -80,6 +84,8 @@ typedef struct {
   uint32_t pid;
   uint8_t type, week_done, week_goal, step_q, weight;
   char hint[HINT_LEN];
+  uint8_t db_n[2];             // Hantel-Stufen: [0] beide gleich, [1] eine allein
+  int16_t db_steps[2][DB_MAX]; // kg × 100, aufsteigend
   uint8_t nex;
   ExDef ex[MAX_EX];
   uint8_t nitems;
@@ -167,4 +173,4 @@ void store_save_state(void);
 
 /* Text-Helfer */
 void fmt_load(char *buf, size_t n, int16_t load);
-int16_t load_step(int16_t load, int dir, uint8_t step_q);
+int16_t load_step(int16_t load, int dir, uint8_t step_q, uint8_t db);

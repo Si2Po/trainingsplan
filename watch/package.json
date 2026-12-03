@@ -39,6 +39,7 @@
     ],
     "resources": {
       "media": []
-    }
+    },
+    "manifestVersion": 1
   }
 }

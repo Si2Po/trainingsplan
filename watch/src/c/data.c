@@ -68,7 +68,7 @@ static void rd_str(Rd *r, char *dst, size_t cap) {
 bool plan_parse(const uint8_t *b, uint16_t len, Plan *p) {
   Rd r = { b, len, 0, false };
   memset(p, 0, sizeof(*p));
-  if (rd_u8(&r) != 1) return false;
+  if (rd_u8(&r) != 2) return false; // Format-Version (watchformat.ts)
   p->pid = rd_u32(&r);
   p->type = rd_u8(&r);
   p->week_done = rd_u8(&r);
@@ -76,6 +76,11 @@ bool plan_parse(const uint8_t *b, uint16_t len, Plan *p) {
   p->step_q = rd_u8(&r);
   p->weight = rd_u8(&r);
   rd_str(&r, p->hint, HINT_LEN);
+  for (int u = 0; u < 2; u++) {
+    p->db_n[u] = rd_u8(&r);
+    if (p->db_n[u] > DB_MAX) return false;
+    for (int i = 0; i < p->db_n[u]; i++) p->db_steps[u][i] = rd_i16(&r);
+  }
   p->nex = rd_u8(&r);
   if (p->nex > MAX_EX) return false;
   for (int i = 0; i < p->nex; i++) {
@@ -84,6 +89,7 @@ bool plan_parse(const uint8_t *b, uint16_t len, Plan *p) {
     e->kind = meta & 3;
     e->per_side = (meta >> 2) & 1;
     e->load_kind = (meta >> 3) & 3;
+    e->db = (meta >> 5) & 3;
     rd_str(&r, e->name, NAME_LEN);
     rd_str(&r, e->cue, CUE_LEN);
   }
@@ -95,6 +101,7 @@ bool plan_parse(const uint8_t *b, uint16_t len, Plan *p) {
     it->block = rd_u8(&r);
     it->flags = rd_u8(&r);
     it->target = rd_u8(&r);
+    rd_str(&r, it->rack, RACK_LEN);
     it->nsets = rd_u8(&r);
     if (it->nsets > MAX_SETS || it->ex >= p->nex) return false;
     for (int j = 0; j < it->nsets; j++) {
@@ -475,9 +482,20 @@ void fmt_load(char *buf, size_t n, int16_t load) {
   else snprintf(buf, n, "%d,%02d kg", whole, frac);
 }
 
-/* Last eine Stufe hoch (dir = 1) oder runter (dir = -1). kg in Schrittweite, Band in der Liste. */
-int16_t load_step(int16_t load, int dir, uint8_t step_q) {
+/* Last eine Stufe hoch (dir = 1) oder runter (dir = -1).
+ * Kurzhantel: nächstes Gewicht, das mit den Scheiben geht. Sonst kg in Schrittweite, Band in der Liste. */
+int16_t load_step(int16_t load, int dir, uint8_t step_q, uint8_t db) {
   if (load == LOAD_NONE) return load;
+  if (load >= 0 && (db == DB_PAIR || db == DB_SINGLE) && g_plan.db_n[db - 1] > 0) {
+    const int16_t *st = g_plan.db_steps[db - 1];
+    int n = g_plan.db_n[db - 1];
+    if (dir > 0) {
+      for (int i = 0; i < n; i++) if (st[i] > load) return st[i];
+      return st[n - 1];
+    }
+    for (int i = n - 1; i >= 0; i--) if (st[i] < load) return st[i];
+    return st[0];
+  }
   if (load < 0) {
     int i = -load - 1 + dir;
     if (i < 0) i = 0;
