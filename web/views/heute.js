@@ -52,6 +52,8 @@ const changed = () => { dropCache("history"); dropCache("today"); redraw(); };
 
 // ---------- Kopfband: Wochenstand und Monatskalender ----------
 let shown = null; // angezeigter Monat: Date am 1.
+const OPEN = "trainingsplan.calOpen";
+let open = !!localStorage.getItem(OPEN); // Monat aufgeklappt? (sonst nur die aktuelle Woche)
 
 /** Monatskalender: ganze Wochen Mo–So, Tage aus dem Nachbarmonat blass. Tage mit Training sind
  *  farbige Griffe; Tippen öffnet die Details (mit „Löschen“). Lädt nur den gezeigten Zeitraum. */
@@ -61,10 +63,19 @@ function calendar() {
   const now = dayOf(todayKey);
   shown ??= new Date(now.getFullYear(), now.getMonth(), 1, 12);
 
+  const monday = addD(now, -((now.getDay() + 6) % 7));
+  const toggle = () => {
+    open = !open;
+    localStorage.setItem(OPEN, open ? "1" : "");
+    if (!open) shown = new Date(now.getFullYear(), now.getMonth(), 1, 12); // zugeklappt: zurück auf heute
+    load();
+  };
+
   function draw(first, sessions) {
-    const start = addD(first, -((first.getDay() + 6) % 7));
+    // zugeklappt: nur die aktuelle Woche; aufgeklappt: ganze Wochen des Monats
     const last = new Date(first.getFullYear(), first.getMonth() + 1, 0, 12);
-    const end = addD(last, 6 - ((last.getDay() + 6) % 7));
+    const start = open ? addD(first, -((first.getDay() + 6) % 7)) : monday;
+    const end = open ? addD(last, 6 - ((last.getDay() + 6) % 7)) : addD(monday, 6);
     const byDay = {};
     for (const s of sessions) (byDay[s.day] ??= []).push(s);
     const month = berlinDay(first).slice(0, 7);
@@ -78,7 +89,7 @@ function calendar() {
       const list = byDay[k] ?? [];
       const types = list.map((s) => s.type);
       const c = TYPES[["A", "B", "BO"].find((x) => types.includes(x))]?.[1];
-      const cls = ["md", k === todayKey && "today", d > now && "fut", k.slice(0, 7) !== month && "other", list.length && "has"]
+      const cls = ["md", k === todayKey && "today", d > now && "fut", open && k.slice(0, 7) !== month && "other", list.length && "has"]
         .filter(Boolean).join(" ");
       cells.push(el(list.length ? "button" : "div", {
         type: list.length ? "button" : null, class: cls,
@@ -86,15 +97,21 @@ function calendar() {
         onclick: list.length ? () => showDay(k, list, changed) : null,
       }, String(d.getDate()), el("span", { style: c ? `background:${c}` : null }, list.length > 1 ? String(list.length) : "")));
     }
+    const fold = el("button", { type: "button", class: "calfold", "aria-expanded": String(open), onclick: toggle },
+      open ? "Woche ▴" : "Monat ▾");
+    const fmt = (d, o) => d.toLocaleDateString("de-DE", o);
+    const weekTitle = `${fmt(start, { day: "numeric", month: start.getMonth() === end.getMonth() ? undefined : "short" })}–${fmt(end, { day: "numeric", month: "long" })}`;
     box.replaceChildren(
-      el("div", { class: "calhead" },
-        el("button", { type: "button", class: "calnav", "aria-label": "Monat zurück", onclick: nav(-1) }, "‹"),
-        el("div", {}, el("b", {}, first.toLocaleDateString("de-DE", { month: "long", year: "numeric" })),
-          el("span", { class: "lbl" }, ` · ${count} Training${count === 1 ? "" : "s"}`)),
-        el("button", { type: "button", class: "calnav", "aria-label": "Monat vor", onclick: nav(1), disabled: isNow }, "›"),
-      ),
+      open
+        ? el("div", { class: "calhead" },
+          el("button", { type: "button", class: "calnav", "aria-label": "Monat zurück", onclick: nav(-1) }, "‹"),
+          el("div", { class: "calt" }, el("b", {}, fmt(first, { month: "long", year: "numeric" })),
+            el("small", { class: "lbl" }, `${count} Training${count === 1 ? "" : "s"}`)),
+          el("button", { type: "button", class: "calnav", "aria-label": "Monat vor", onclick: nav(1), disabled: isNow }, "›"),
+          fold)
+        : el("div", { class: "calhead" }, el("div", { class: "calt" }, el("b", {}, weekTitle)), fold),
       el("div", { class: "month" }, WD.map((n) => el("div", { class: "mh" }, n)), cells),
-      el("div", { class: "legend" }, ["A", "B", "BO"].map((k) => el("span", { style: `--k:${TYPES[k][1]}` }, TYPES[k][0]))),
+      ...(open ? [el("div", { class: "legend" }, ["A", "B", "BO"].map((k) => el("span", { style: `--k:${TYPES[k][1]}` }, TYPES[k][0])))] : []),
     );
     return [start, end];
   }

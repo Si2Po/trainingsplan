@@ -228,3 +228,11 @@ h2.inline { display: inline; }
 .rest .grow b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #fff; }
 .rest .in button { padding: 0 10px !important; }
 .ex h3 .link { text-decoration: none; }
+.calt { flex: 1; text-align: center; }
+button.calfold { background: #202228 !important; color: #fff !important; min-height: 40px !important; padding: 0 12px !important; font-size: 14px; font-weight: 600 !important; white-space: nowrap; }
+.calt small { display: block; font-size: 12px; line-height: 1.2; }
+.calt b { display: block; line-height: 1.1; }
+form > button { margin-top: 14px; }
+/* iOS: Datumsfeld hält sich sonst nicht an die Breite */
+input[type="date"] { -webkit-appearance: none; appearance: none; display: block; min-width: 0; max-width: 100%; text-align: left; }
+input[type="date"]::-webkit-date-and-time-value { text-align: left; }
