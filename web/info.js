@@ -28,14 +28,23 @@ function close() {
   document.body.style.overflow = "";
 }
 
-export function showInfo(id) {
-  const e = EX[id];
-  if (!e) return;
+/** Blatt von unten mit beliebigem Inhalt öffnen (Übung, Training aus dem Kalender). Gibt „schließen“ zurück. */
+export function openSheet(...kids) {
   if (!sheet) {
     sheet = el("div", { class: "sheet", role: "dialog", "aria-modal": "true", onclick: (ev) => ev.target === sheet && close() });
     document.body.append(sheet);
     document.addEventListener("keydown", (ev) => ev.key === "Escape" && close());
   }
+  sheet.replaceChildren(el("div", { class: "box" },
+    el("button", { class: "x", type: "button", "aria-label": "Schließen", onclick: close }, "×"), ...kids));
+  sheet.classList.add("on");
+  document.body.style.overflow = "hidden";
+  return close;
+}
+
+export function showInfo(id) {
+  const e = EX[id];
+  if (!e) return;
   stop();
   const chips = [CATS[e.category], e.equipment && e.equipment !== "—" ? e.equipment : null, e.perSide ? "pro Seite" : null]
     .filter(Boolean).map((c) => el("span", { class: "chip" }, c));
@@ -58,8 +67,7 @@ export function showInfo(id) {
   }
 
   const yt = `https://www.youtube.com/results?search_query=${encodeURIComponent(`${e.name.replace(/\(.*?\)/g, "")} richtige Ausführung`)}`;
-  sheet.replaceChildren(el("div", { class: "box" },
-    el("button", { class: "x", type: "button", "aria-label": "Schließen", onclick: close }, "×"),
+  openSheet(
     el("h2", { style: "padding-right:50px" }, e.name ?? e.short),
     el("div", { class: "meta" }, chips),
     fig,
@@ -72,9 +80,7 @@ export function showInfo(id) {
       el("div", {}, el("b", {}, "Schwerer"), el("br"), e.harder ?? "–")) : null,
     e.note ? el("div", { class: "hint" }, e.note) : null,
     el("p", { class: "small" }, el("a", { href: yt, target: "_blank", rel: "noopener" }, "Video-Anleitungen auf YouTube suchen ↗")),
-  ));
-  sheet.classList.add("on");
-  document.body.style.overflow = "hidden";
+  );
 }
 
 /** Übungsname als Knopf, der das Info-Blatt öffnet. */

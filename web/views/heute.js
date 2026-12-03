@@ -1,10 +1,11 @@
-// Heute: Kopfband mit Woche und 12-Wochen-Raster, nächste Einheit (A/B tauschen), Zeitstufe,
+// Heute: Kopfband mit Woche und Monatskalender (Tippen zeigt das Training), nächste Einheit (A/B tauschen), Zeitstufe,
 // Übungsliste, Training starten, Bouldern eintragen.
 import { EX, PLANS } from "../data.js";
 import { api, berlinDay, el, exShort, fmtLoad, msg } from "../lib.js";
 import { flushQueue, getRun, queued, startRun } from "../run.js";
 import { infoLink } from "../info.js";
 import { training } from "./training.js";
+import { showDay } from "./verlauf.js";
 
 const MODES = [["kurz", "Kurz"], ["normal", "Normal"], ["lang", "Lang"]];
 const BLOCK = { warm: "Aufwärmen", main: "Hauptteil", posture: "Haltung", extra: "Extra", cardio: "Walking Pad" };
@@ -44,42 +45,65 @@ function itemLine(it, n) {
 
 const addD = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 
-/** Dunkles Kopfband: Woche groß, Tage als Griffe, rechts die letzten 12 Wochen. */
-function hero(t, sessions) {
-  const now = new Date(`${berlinDay()}T12:00:00`);
+/** Dunkles Kopfband: links die Woche groß, rechts der Monat als Kalender (blätterbar).
+ *  Tage mit Training sind farbige Griffe; Tippen öffnet die Details mit „Löschen“. */
+let shown = null; // angezeigter Monat: Date am 1.
+
+function hero(t, sessions, reload) {
+  const todayKey = berlinDay();
+  const now = new Date(`${todayKey}T12:00:00`);
   const mon = addD(now, -((now.getDay() + 6) % 7));
   const byDay = {};
-  for (const s of sessions) (byDay[s.day] ??= []).push(s.type);
+  for (const s of sessions) (byDay[s.day] ??= []).push(s);
   const col = (k) => {
-    const ts = byDay[k];
-    if (!ts) return null;
+    const ts = (byDay[k] ?? []).map((s) => s.type);
     return TYPES[["A", "B", "BO"].find((x) => ts.includes(x))]?.[1] ?? null;
   };
-  const hold = (k, cls) => {
+  const open = (k) => byDay[k] && showDay(k, byDay[k], reload);
+
+  /** Ein Tag: Kürzel/Zahl, Griff in Trainingsfarbe, tippbar wenn es ein Training gab. */
+  const day = (d, cls, label) => {
+    const k = berlinDay(d);
     const c = col(k);
-    return el("span", { class: cls, style: c ? `background:${c}` : null });
+    const n = byDay[k]?.length ?? 0;
+    return el(n ? "button" : "div", {
+      type: n ? "button" : null,
+      class: [cls, k === todayKey ? "today" : null, d > now ? "fut" : null, n ? "has" : null].filter(Boolean).join(" "),
+      "aria-label": n ? `${d.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" })}: ${n} Training${n > 1 ? "s" : ""}` : null,
+      onclick: n ? () => open(k) : null,
+    }, label, el("span", { style: c ? `background:${c}` : null }, n > 1 ? String(n) : ""));
   };
 
-  const days = WD.map((n, i) => {
-    const k = berlinDay(addD(mon, i));
-    return el("div", { class: k === berlinDay() ? "today" : null }, n, hold(k));
+  const week = WD.map((n, i) => {
+    const d = addD(mon, i);
+    return day(d, "wd", [el("small", {}, n), String(d.getDate())]);
   });
 
-  const start = addD(mon, -77);
-  const cells = [];
-  for (let r = 0; r < 7; r++) {
-    cells.push(el("div", {}, ["Mo", "", "Mi", "", "Fr", "", "So"][r]));
-    for (let w = 0; w < 12; w++) {
-      const d = addD(start, w * 7 + r);
-      const k = berlinDay(d);
-      const c = col(k);
-      cells.push(el("div", {
-        class: `c${d > now ? " fut" : ""}`,
-        title: d.toLocaleDateString("de-DE"),
-        style: c ? `background:${c}` : null,
-      }));
-    }
+  shown ??= new Date(now.getFullYear(), now.getMonth(), 1, 12);
+  const cal = el("div");
+  function drawMonth() {
+    const first = shown;
+    const lead = (first.getDay() + 6) % 7;
+    const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    const isNow = first.getFullYear() === now.getFullYear() && first.getMonth() === now.getMonth();
+    const count = sessions.filter((s) => s.day.startsWith(berlinDay(first).slice(0, 7))).length;
+    const nav = (dm) => () => { shown = new Date(first.getFullYear(), first.getMonth() + dm, 1, 12); drawMonth(); };
+    cal.replaceChildren(
+      el("div", { class: "calhead" },
+        el("button", { type: "button", class: "calnav", "aria-label": "Monat zurück", onclick: nav(-1) }, "‹"),
+        el("div", {}, el("b", {}, first.toLocaleDateString("de-DE", { month: "long", year: "numeric" })),
+          el("span", { class: "lbl" }, ` · ${count} Training${count === 1 ? "" : "s"}`)),
+        el("button", { type: "button", class: "calnav", "aria-label": "Monat vor", onclick: nav(1), disabled: isNow }, "›"),
+      ),
+      el("div", { class: "month" },
+        WD.map((n) => el("div", { class: "mh" }, n)),
+        Array.from({ length: lead }, () => el("div")),
+        Array.from({ length: days }, (_, i) => day(new Date(first.getFullYear(), first.getMonth(), i + 1, 12), "md", String(i + 1))),
+      ),
+      el("div", { class: "legend" }, ["A", "B", "BO"].map((k) => el("span", { style: `--k:${TYPES[k][1]}` }, TYPES[k][0]))),
+    );
   }
+  drawMonth();
 
   const left = Math.max(0, t.week.goal - t.week.done);
   return el("div", { class: "wrap hero" },
@@ -87,13 +111,9 @@ function hero(t, sessions) {
       el("div", { class: "lbl" }, "Diese Woche"),
       el("div", { class: "big" }, String(t.week.done), el("small", {}, ` / ${t.week.goal}`)),
       el("div", { class: "lbl" }, left ? `noch ${left} Einheit${left > 1 ? "en" : ""} bis zum Wochenziel` : "Wochenziel geschafft – stark!"),
-      el("div", { class: "week" }, days),
+      el("div", { class: "week" }, week),
     ),
-    el("div", {},
-      el("div", { class: "lbl", style: "margin-bottom:8px" }, "Letzte 12 Wochen"),
-      el("div", { class: "grid" }, cells),
-      el("div", { class: "legend" }, ["A", "B", "BO"].map((k) => el("span", { style: `--k:${TYPES[k][1]}` }, TYPES[k][0]))),
-    ),
+    cal,
   );
 }
 
@@ -103,9 +123,9 @@ export async function heute(root, top) {
   if (running) return training(root, top, running, again);
 
   root.append(el("p", { class: "muted" }, "Lade …"));
-  const [t, { sessions }] = await Promise.all([api("today"), api("history?limit=120")]);
+  const [t, { sessions }] = await Promise.all([api("today"), api("history?limit=200")]);
   root.replaceChildren();
-  top.replaceChildren(hero(t, sessions));
+  top.replaceChildren(hero(t, sessions, again));
 
   let mode = "normal";
   const list = el("div");

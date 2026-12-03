@@ -58,12 +58,22 @@ nav.tabs svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap
 .big small { font-size: .4em; color: #9ea1a9; font-weight: 700; }
 .lbl { font-size: 14px; color: #b9bbc2; }
 .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-top: 14px; }
-.week div { text-align: center; font-size: 13px; color: #9ea1a9; padding: 6px 0; border-radius: 10px; background: #202228; }
-.week div.today { outline: 2px solid #fff; color: #fff; }
-.week span { display: block; height: 14px; width: 14px; border-radius: 50% 40% 55% 45%; margin: 5px auto 0; background: #33363e; }
-.grid { display: grid; grid-template-columns: 22px repeat(12, minmax(0, 1fr)); gap: 4px; font-size: 11px; color: #8d9099; }
-.grid .c { aspect-ratio: 1; border-radius: 40% 50% 45% 55%; background: #2c2e36; max-height: 34px; }
-.grid .c.fut { opacity: .35; }
+.wd, .md { all: unset; box-sizing: border-box; text-align: center; color: #9ea1a9; border-radius: 10px; background: #202228; font-variant-numeric: tabular-nums; }
+.wd { padding: 6px 0; font-size: 15px; font-weight: 700; color: #d6d8de; }
+.wd small { display: block; font-size: 12px; font-weight: 400; color: #9ea1a9; }
+.wd span, .md span { display: grid; place-items: center; height: 16px; width: 16px; border-radius: 50% 40% 55% 45%; margin: 4px auto 0; background: #33363e; font-size: 10px; font-weight: 800; color: #16171b; }
+.today { outline: 2px solid #fff; color: #fff !important; }
+.fut { opacity: .45; }
+.has { cursor: pointer; }
+.has:active { transform: scale(.95); }
+.has:focus-visible { outline: 3px solid var(--B); }
+.calhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.calhead b { font-stretch: 78%; font-weight: 800; font-size: 20px; }
+button.calnav { background: #202228 !important; color: #fff !important; width: 44px; min-height: 40px !important; padding: 0 !important; font-size: 22px; font-weight: 400 !important; }
+.month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.month .mh { text-align: center; font-size: 11px; color: #8d9099; }
+.md { padding: 4px 0 5px; font-size: 13px; }
+.md span { height: 14px; width: 14px; margin-top: 2px; }
 .legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; font-size: 13px; color: #b9bbc2; }
 .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: var(--k); }
 .live { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; padding-top: 6px; padding-bottom: 14px; }
@@ -205,3 +215,9 @@ table.items td { padding: 6px 4px; border-top: 1px solid var(--line); vertical-a
 h2.inline { display: inline; }
 .dev { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
 #foot { text-align: center; margin-top: 24px; }
+
+/* Training eines Tages (Blatt aus dem Kalender) */
+.sess { padding: 6px 0 16px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+.sess:last-child { border-bottom: 0; margin-bottom: 0; }
+.sess .meta { margin: 8px 0 6px; }
+.sess > button { margin-top: 12px; }

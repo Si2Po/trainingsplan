@@ -1,10 +1,9 @@
-// Web-App: Anmelden, Navigation (#heute, #verlauf, #uebungen, #einstellungen) und Uhr verbinden.
+// Web-App: Anmelden, Navigation (#heute, #uebungen, #einstellungen; der Verlauf steckt im Kalender auf „Heute“) und Uhr verbinden.
 import { api, db, msg } from "./lib.js";
 import { flushQueue } from "./run.js";
 import { einstellungen } from "./views/einstellungen.js";
 import { heute } from "./views/heute.js";
 import { uebungen } from "./views/uebungen.js";
-import { verlauf } from "./views/verlauf.js";
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -13,7 +12,6 @@ const fromPebble = params.has("pebble") || params.has("return_to");
 
 const VIEWS = {
   heute: [null, heute],
-  verlauf: ["Verlauf", verlauf],
   uebungen: ["Übungen", uebungen],
   einstellungen: ["Plan & Einstellungen", einstellungen],
 };
