@@ -1,7 +1,8 @@
-// Übungen: Kacheln mit Figur, Suche und Filter; Tippen öffnet das Info-Blatt (Texte aus data.js).
+// Übungen: Fortschritt-Diagramm, darunter Kacheln mit Figur, Suche und Filter; Tippen öffnet das Info-Blatt (Texte aus data.js).
 import { EXERCISES, PLANS } from "../data.js";
 import { CATS, figure, showInfo } from "../info.js";
 import { el } from "../lib.js";
+import { progressCard } from "../progress.js";
 
 // In welcher Einheit kommt eine Übung vor (inkl. Leitern)?
 const LADDER = { pullup: ["z_pullup", "z_band_pull"], core: ["c_knee", "c_leg"], plank: ["c_plank", "c_side"], hang: ["z_hang"] };
@@ -48,6 +49,6 @@ export function uebungen(root) {
     if (!list.length) grid.append(el("p", { class: "muted" }, "Nichts gefunden."));
   }
 
-  root.append(search, filters, grid);
+  root.append(progressCard(), search, filters, grid);
   draw();
 }

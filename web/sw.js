@@ -4,7 +4,7 @@
 // Anfragen an Supabase (Daten, Login) laufen nie über diesen Speicher – das macht lib.js (cachedApi).
 const CACHE = "trainingsplan-v1";
 const SHELL = [
-  "./", "index.html", "style.css", "app.js", "lib.js", "run.js", "info.js", "fig.js", "data.js", "config.js",
+  "./", "index.html", "style.css", "app.js", "lib.js", "run.js", "info.js", "progress.js", "fig.js", "data.js", "config.js",
   "version.js", "views/heute.js", "views/training.js", "views/uebungen.js", "views/einstellungen.js", "views/verlauf.js",
   "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png",
 ];

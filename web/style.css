@@ -290,3 +290,15 @@ button.fgo svg { width: 24px; height: 24px; fill: none; stroke: currentColor; st
 .copyrow { display: flex; gap: 8px; margin: 6px 0; }
 .copyrow input { flex: 1; min-width: 0; font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 a.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 18px; border-radius: 12px; font-weight: 700; text-decoration: none; border: 1px solid var(--line); color: var(--ink); background: var(--bg); }
+
+/* Fortschritt pro Übung (progress.js) */
+.phead { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
+.phead select { width: auto; max-width: 60%; height: 44px; }
+.pchart { display: block; width: 100%; height: auto; margin: 4px 0; font-size: 11px; }
+.pchart text { fill: var(--mut); }
+.pchart .gl { stroke: var(--line); }
+.pchart .bar { fill: var(--C); opacity: .28; }
+.pchart .ln { fill: none; stroke: var(--A); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+.pchart .pt { fill: var(--A); }
+.pchart text.ld { fill: var(--ink); font-weight: 700; }
+.pbox:empty { display: none; }

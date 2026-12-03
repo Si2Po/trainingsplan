@@ -3,6 +3,7 @@
 import { EX } from "./data.js";
 import { figStatic, hasFig, play } from "./fig.js";
 import { el } from "./lib.js";
+import { progressFor } from "./progress.js";
 
 export const CATS = {
   warm: "Aufwärmen", pull: "Ziehen", push: "Drücken", legs: "Beine & Po",
@@ -73,6 +74,7 @@ export function showInfo(id) {
     fig,
     e.muscles ? el("p", { class: "small" }, el("b", {}, "Trainiert: "), e.muscles) : null,
     e.wrist ? el("div", { class: "hint wr" }, e.wrist) : null,
+    progressFor(id),
     e.steps?.length ? [el("h3", {}, "So geht's"), el("ol", {}, e.steps.map((s) => el("li", {}, s)))] : null,
     e.mistakes?.length ? [el("h3", {}, "Typische Fehler"), el("ul", {}, e.mistakes.map((s) => el("li", {}, s)))] : null,
     e.easier || e.harder ? el("div", { class: "two" },
